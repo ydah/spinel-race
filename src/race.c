@@ -114,13 +114,16 @@ __attribute__((constructor)) static void sr_init(void) {
    default on macOS, which would hide the exit code 66. The runtime is not
    instrumented, and its libc calls (memcpy, pthread_mutex_*) must not count
    as accesses or as mutex misuse either: a runtime lock taken on one Ruby
-   thread's fiber is released on another's. macOS has the two ignore flags
-   on by default, Linux does not. The environment's TSAN_OPTIONS still
+   thread's fiber is released on another's. macOS ignores interceptor
+   accesses by default, Linux does not. (ignore_noninstrumented_modules is
+   left off: the program counts as not instrumented, and on Linux the flag
+   then hides its races too.) The exit status is sr_exit's. The
+   environment's TSAN_OPTIONS still
    overrides these. Not weak: the Linux runtime's own default is weak, and
    of two weak definitions the linker may keep that one. */
 SR_API const char *__tsan_default_options(void) {
   return "abort_on_error=0:exitcode=0:history_size=4:ignore_interceptors_accesses=1:"
-         "ignore_noninstrumented_modules=1:report_mutex_bugs=0";
+         "report_mutex_bugs=0";
 }
 
 /* ---- runtime events (lib/sp_event.h) ---- */
