@@ -1,0 +1,255 @@
+/* spinel-race: a data race detector for Spinel programs.
+
+   It defines the event hooks of Spinel's runtime (lib/sp_event.h) and the
+   access hooks of its code generator (--instrument=access), and forwards
+   them to the ThreadSanitizer runtime. The program's C and Spinel's runtime
+   are not compiled with -fsanitize=thread: TSan sees only what this file
+   tells it (docs/design.md).
+
+   - Each Ruby thread is one TSan fiber. A worker switching threads switches
+     fibers without synchronization, so two threads that ran one after the
+     other on one worker are still unordered.
+   - Every TSan context ignores the synchronization it would infer from the
+     runtime's own pthread locks and atomics (AnnotateIgnoreSyncBegin). The
+     happens-before edges come only from the Ruby-level events below, each
+     made with the ignore lifted for one call.
+   - Ruby accesses carry a site number as their PC. The report callback maps
+     the numbers back to Ruby files and lines. */
+#include <fcntl.h>
+#include <pthread.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+#define SR_API __attribute__((visibility("default")))
+
+/* ---- the TSan runtime ---- */
+void *__tsan_get_current_fiber(void);
+void *__tsan_create_fiber(unsigned flags);
+void __tsan_destroy_fiber(void *fiber);
+void __tsan_switch_to_fiber(void *fiber, unsigned flags);
+void __tsan_set_fiber_name(void *fiber, const char *name);
+void __tsan_read8_pc(void *addr, void *pc);
+void __tsan_write8_pc(void *addr, void *pc);
+void __tsan_func_entry(void *pc);
+void __tsan_func_exit(void);
+void AnnotateIgnoreSyncBegin(const char *file, int line);
+void AnnotateIgnoreSyncEnd(const char *file, int line);
+void AnnotateHappensBefore(const char *file, int line, void *addr);
+void AnnotateHappensAfter(const char *file, int line, void *addr);
+void AnnotateNewMemory(const char *file, int line, void *mem, size_t size);
+int __tsan_get_report_data(void *report, const char **description, int *count, int *stack_count,
+                           int *mop_count, int *loc_count, int *mutex_count, int *thread_count,
+                           int *unique_tid_count, void **sleep_trace, size_t trace_size);
+int __tsan_get_report_mop(void *report, size_t idx, int *tid, void **addr, int *size, int *write,
+                          int *atomic, void **trace, size_t trace_size);
+int __tsan_get_report_thread(void *report, size_t idx, int *tid, uint64_t *os_id, int *running,
+                             const char **name, int *parent_tid, void **trace, size_t trace_size);
+#define SR_NO_SYNC 1   /* __tsan_switch_to_fiber_no_sync */
+
+/* ---- Spinel (lib/sp_access.h, lib/sp_sched.h) ---- */
+extern const char *const sp_acc_sites[] __attribute__((weak));
+extern const int sp_acc_nsites __attribute__((weak));
+void sp_sched_point(void);
+const char *sp_sched_replay(void);
+enum { SP_SCHED_YIELD, SP_SCHED_PICK };
+typedef struct sp_sched_policy {
+  const char *name;
+  void (*init)(const char *arg);
+  int (*choose)(int n, int kind);
+} sp_sched_policy;
+void sp_sched_register_policy(const sp_sched_policy *p);
+
+/* A Ruby thread's TSan context. Never freed: the thread's word in the
+   runtime may still point at it. */
+struct sr_thread {
+  void *fiber;
+  int ignoring;    /* AnnotateIgnoreSyncBegin done in this context */
+  int dead;        /* thread_end seen: destroy the fiber once off it */
+  char name[64];
+};
+
+/* the context the running OS thread is in: NULL is the OS thread's own one,
+   which is the main Ruby thread's on the main OS thread */
+static __thread struct sr_thread *cur;
+static __thread int os_ignoring;
+
+/* The context the worker is in ignores runtime synchronization. */
+static void sr_ignore_sync(void) {
+  int *flag = cur ? &cur->ignoring : &os_ignoring;
+  if (!*flag) { *flag = 1; AnnotateIgnoreSyncBegin(__FILE__, __LINE__); }
+}
+static void sr_release(void *a) {
+  sr_ignore_sync();
+  AnnotateIgnoreSyncEnd(__FILE__, __LINE__);
+  AnnotateHappensBefore(__FILE__, __LINE__, a);
+  AnnotateIgnoreSyncBegin(__FILE__, __LINE__);
+}
+static void sr_acquire(void *a) {
+  sr_ignore_sync();
+  AnnotateIgnoreSyncEnd(__FILE__, __LINE__);
+  AnnotateHappensAfter(__FILE__, __LINE__, a);
+  AnnotateIgnoreSyncBegin(__FILE__, __LINE__);
+}
+
+void __sanitizer_set_report_fd(void *fd);
+
+/* TSan's own report text goes to /dev/null: the report callback prints the
+   Ruby one. SPINEL_RACE_TSAN_TEXT=1 keeps TSan's text too. */
+__attribute__((constructor)) static void sr_init(void) {
+  sr_ignore_sync();
+  const char *keep = getenv("SPINEL_RACE_TSAN_TEXT");
+  if (!keep || !*keep || *keep == '0') {
+    int fd = open("/dev/null", O_WRONLY);
+    if (fd >= 0) __sanitizer_set_report_fd((void *)(intptr_t)fd);
+  }
+}
+
+/* TSan's flags that differ from its defaults. abort_on_error is on by
+   default on macOS, which would hide the exit code 66. The environment's
+   TSAN_OPTIONS still overrides these. */
+SR_API __attribute__((weak)) const char *__tsan_default_options(void) {
+  return "abort_on_error=0:history_size=4";
+}
+
+/* ---- runtime events (lib/sp_event.h) ---- */
+SR_API void sp_hook_thread_create(void *t, void **data, const char *file, long line) {
+  struct sr_thread *r = calloc(1, sizeof *r);
+  if (!r) abort();
+  sr_ignore_sync();
+  /* a new fiber starts with its creator's clock */
+  r->fiber = __tsan_create_fiber(0);
+  /* TSan keeps 64 bytes of a name: the file's base name */
+  const char *base = file ? strrchr(file, '/') : NULL;
+  if (file) snprintf(r->name, sizeof r->name, "Thread.new at %s:%ld", base ? base + 1 : file, line);
+  else snprintf(r->name, sizeof r->name, "internal thread");
+  __tsan_set_fiber_name(r->fiber, r->name);
+  *data = r;
+  sr_release(t);
+}
+SR_API void sp_hook_thread_switch(void *t, void **data) {
+  (void)t;
+  struct sr_thread *to = data ? (struct sr_thread *)*data : NULL;
+  struct sr_thread *from = cur;
+  if (to == from) return;
+  static __thread void *os_fiber;
+  if (!os_fiber) os_fiber = __tsan_get_current_fiber();
+  __tsan_switch_to_fiber(to ? to->fiber : os_fiber, SR_NO_SYNC);
+  cur = to;
+  sr_ignore_sync();
+  if (from && from->dead) { __tsan_destroy_fiber(from->fiber); from->fiber = NULL; }
+}
+SR_API void sp_hook_thread_begin(void *t) { sr_acquire(t); }
+SR_API void sp_hook_thread_end(void *t) { sr_release(t); if (cur) cur->dead = 1; }
+SR_API void sp_hook_thread_join(void *t) { sr_acquire(t); }
+SR_API void sp_hook_mutex_lock(void *m) { sr_acquire(m); }
+SR_API void sp_hook_mutex_unlock(void *m) { sr_release(m); }
+SR_API void sp_hook_queue_push(void *q) { sr_release(q); }
+SR_API void sp_hook_queue_pop(void *q) { sr_acquire(q); }
+SR_API void sp_hook_cond_signal(void *cv) { sr_release(cv); }
+SR_API void sp_hook_cond_wait(void *cv) { sr_acquire(cv); }
+/* A reused slot starts clean: the accesses to the object that died there
+   are forgotten. */
+SR_API void sp_hook_alloc(void *p, size_t n) { AnnotateNewMemory(__FILE__, __LINE__, p, n); }
+
+/* ---- accesses (--instrument=access, lib/sp_access.h) ----
+   The site number is the access's PC, offset past 0 and kept even. Under a
+   SPINEL_SCHED policy an access is a switch point too: a lost update only
+   shows when a switch falls between a read and its write. */
+#define SR_PC(site) ((void *)(uintptr_t)(((uintptr_t)(site) + 1) * 2))
+SR_API void sp_acc_read(const void *addr, int site) {
+  sp_sched_point();
+  __tsan_read8_pc((void *)addr, SR_PC(site));
+}
+SR_API void sp_acc_write(const void *addr, int site) {
+  sp_sched_point();
+  __tsan_write8_pc((void *)addr, SR_PC(site));
+}
+
+/* The Ruby place of a PC from a report's trace, or NULL for a PC no access
+   of the program made. TSan may hand back pc - 1 (a return address). */
+static const char *sr_site(void *pc) {
+  uintptr_t v = (uintptr_t)pc;
+  if (!sp_acc_sites || v < 1) return NULL;
+  long site = (long)((v + 1) / 2) - 1;
+  return site >= 0 && site < sp_acc_nsites ? sp_acc_sites[site] : NULL;
+}
+
+static const char *sr_thread_name(void *rep, int tid) {
+  if (tid == 0) return "the main thread";
+  for (size_t i = 0;; i++) {
+    int t, running, parent;
+    uint64_t os;
+    const char *name = NULL;
+    void *tr[1];
+    if (!__tsan_get_report_thread(rep, i, &t, &os, &running, &name, &parent, tr, 1)) break;
+    if (t == tid) return name && *name ? name : "a thread";
+  }
+  return "a thread";
+}
+
+/* TSan's report, in Ruby terms: where each of the two accesses is and which
+   thread made it. TSan's own text follows, unless TSAN_OPTIONS hides it. */
+SR_API int __tsan_on_report(void *rep) {
+  const char *desc;
+  int count, nstack, nmop, nloc, nmutex, nthread, nunique;
+  void *sleep[1];
+  if (!__tsan_get_report_data(rep, &desc, &count, &nstack, &nmop, &nloc, &nmutex, &nthread,
+                              &nunique, sleep, 1))
+    return 0;
+  fprintf(stderr, "spinel-race: %s\n", desc && !strcmp(desc, "data-race") ? "data race" : desc);
+  const char *where[2] = { NULL, NULL };
+  int writes = 0;
+  for (int i = 0; i < nmop && i < 2; i++) {
+    int tid, size, write, atomic;
+    void *addr, *tr[8] = { 0 };
+    if (!__tsan_get_report_mop(rep, (size_t)i, &tid, &addr, &size, &write, &atomic, tr, 8)) continue;
+    const char *at = sr_site(tr[0]);
+    where[i] = at;
+    writes += write;
+    fprintf(stderr, "  %s%s at %s by %s\n", i ? "previous " : "", write ? "write" : "read",
+            at ? at : "(runtime code)", sr_thread_name(rep, tid));
+  }
+  if (writes >= 1 && where[0] && where[1] && !strcmp(where[0], where[1]))
+    fprintf(stderr, "  hint: two threads run this line with nothing ordering them (an update such as\n"
+                    "        +=, ||= or << is a read and a write); hold one Mutex around it\n");
+  const char *replay = sp_sched_replay();
+  if (replay) fprintf(stderr, "  to run this schedule again: SPINEL_SCHED=replay:%s\n", replay);
+  return 0;
+}
+
+/* ---- SPINEL_SCHED=pct:SEED[:DEPTH] ----
+   A probabilistic priority schedule after PCT (Burckhardt et al., ASPLOS
+   2010), simplified: the threads run in order, and DEPTH - 1 change points,
+   drawn from the first SR_PCT_STEPS choices, are the only places a thread
+   gives way or the pick is random. A bug that needs DEPTH ordering steps
+   shows with a fair chance per seed, where random:SEED switches so often
+   that it rarely keeps one thread running long. */
+#define SR_PCT_STEPS 2000
+#define SR_PCT_MAXD 16
+static uint64_t pct_rng;
+static long pct_step, pct_change[SR_PCT_MAXD];
+static int pct_n;
+static uint64_t pct_next(void) {
+  pct_rng ^= pct_rng >> 12; pct_rng ^= pct_rng << 25; pct_rng ^= pct_rng >> 27;
+  return pct_rng * 2685821657736338717ULL;
+}
+static void pct_init(const char *arg) {
+  char *end = NULL;
+  pct_rng = (arg ? strtoull(arg, &end, 10) : 1) * 0x9E3779B97F4A7C15ULL + 1;
+  long depth = end && *end == ':' ? strtol(end + 1, NULL, 10) : 3;
+  if (depth < 1) depth = 1;
+  if (depth > SR_PCT_MAXD) depth = SR_PCT_MAXD;
+  pct_n = (int)depth - 1;
+  for (int i = 0; i < pct_n; i++) pct_change[i] = (long)(pct_next() % SR_PCT_STEPS);
+}
+static int pct_choose(int n, int kind) {
+  long s = pct_step++;
+  int at = 0;
+  for (int i = 0; i < pct_n; i++) at |= pct_change[i] == s;
+  if (kind == SP_SCHED_YIELD) return at;
+  return at ? (int)(pct_next() % (uint64_t)n) : 0;
+}
+static const sp_sched_policy sr_pct = { "pct", pct_init, pct_choose };
+__attribute__((constructor)) static void sr_register(void) { sp_sched_register_policy(&sr_pct); }

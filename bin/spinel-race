@@ -1,0 +1,42 @@
+#!/bin/sh
+# Builds a Ruby program with Spinel for race detection.
+#
+#   bin/spinel-race prog.rb [-o OUT]       build OUT (default: prog)
+#   bin/spinel-race --run prog.rb [ARGS]   build into a temporary dir and run
+#
+# The program is compiled with --instrument=access and linked with the
+# event-hooks runtime, build/race.o and the ThreadSanitizer runtime
+# (make build). SPINEL_DIR names the Spinel checkout (default: ./spinel).
+set -eu
+here=$(cd "$(dirname "$0")/.." && pwd)
+SPINEL_DIR=${SPINEL_DIR:-$here/spinel}
+CC=${CC:-clang}
+run=0 out=
+if [ "${1:-}" = --run ]; then run=1; shift; fi
+[ $# -ge 1 ] || { echo "usage: spinel-race [--run] prog.rb [-o OUT | ARGS]" >&2; exit 2; }
+rb=$1; shift
+if [ $run = 0 ] && [ "${1:-}" = -o ]; then out=$2; shift 2; fi
+for f in "$SPINEL_DIR/spinel" "$SPINEL_DIR/lib/libspinel_rt_mt_ev.a" "$here/build/race.o"; do
+  [ -e "$f" ] || { echo "spinel-race: $f is missing; run make build" >&2; exit 2; }
+done
+tmp=$(mktemp -d "${TMPDIR:-/tmp}/spinel-race.XXXXXX")
+trap 'rm -rf "$tmp"' EXIT
+name=$(basename "$rb" .rb)
+[ -n "$out" ] || out=$name
+[ $run = 1 ] && out=$tmp/$name
+"$SPINEL_DIR/spinel" --instrument=access -c "$rb" -o "$tmp/$name.c" >"$tmp/log" 2>&1 ||
+  { cat "$tmp/log" >&2; exit 1; }
+"$SPINEL_DIR/spinel" --instrument=access --print-build "$rb" >"$tmp/recipe"
+grep -q 'SP_THREADS' "$tmp/recipe" "$tmp/$name.c" ||
+  { echo "spinel-race: $rb uses no Thread; there is nothing to check" >&2; exit 2; }
+flags=$(awk '$1 == "cflag" || $1 == "define" { printf " %s", $2 }
+             $1 == "include" { printf " -I%s", $2 }' "$tmp/recipe")
+libs=$(awk '$1 == "lib" || $1 == "object" || $1 == "link" { printf " %s", $2 }' "$tmp/recipe")
+# the program's C is not compiled with -fsanitize=thread: only the link is
+$CC -O1 -g $flags -DSP_EVENT_HOOKS -w -c "$tmp/$name.c" -o "$tmp/$name.o"
+$CC "$tmp/$name.o" "$here/build/race.o" "$SPINEL_DIR/lib/libspinel_rt_mt_ev.a" $libs \
+  -fsanitize=thread -o "$out"
+if [ $run = 1 ]; then
+  "$out" "$@"
+  exit $?
+fi

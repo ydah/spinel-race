@@ -1,0 +1,31 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+  schedule:
+    - cron: "0 3 * * 1"
+  workflow_dispatch:
+
+jobs:
+  pinned:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Allow TSan's memory layout
+        run: sudo sysctl vm.mmap_rnd_bits=28
+      - name: Build Spinel at SPINEL_COMMIT and test
+        run: make test CC=clang
+
+  spinel-master:
+    # The hooks are not upstream yet, so this fails at check-hooks until
+    # they land; it reports, it does not gate.
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@v4
+      - name: Allow TSan's memory layout
+        run: sudo sysctl vm.mmap_rnd_bits=28
+      - name: Build against matz/spinel master
+        run: make check-spinel-master CC=clang
