@@ -219,14 +219,13 @@ SR_API int __tsan_on_report(void *rep) {
   return 0;
 }
 
-/* ---- SPINEL_SCHED=pct:SEED[:DEPTH] ----
+/* ---- SPINEL_SCHED=pct:SEED[:DEPTH[:STEPS]] ----
    A probabilistic priority schedule after PCT (Burckhardt et al., ASPLOS
    2010), simplified: the threads run in order, and DEPTH - 1 change points,
-   drawn from the first SR_PCT_STEPS choices, are the only places a thread
-   gives way or the pick is random. A bug that needs DEPTH ordering steps
-   shows with a fair chance per seed, where random:SEED switches so often
-   that it rarely keeps one thread running long. */
-#define SR_PCT_STEPS 2000
+   drawn from the first STEPS choices (default 64), are the only places a
+   thread gives way or the pick is random. random:SEED switches so often that
+   it rarely keeps one thread running long; this keeps it running up to a
+   change point. STEPS should be about the number of choices a run makes. */
 #define SR_PCT_MAXD 16
 static uint64_t pct_rng;
 static long pct_step, pct_change[SR_PCT_MAXD];
@@ -238,11 +237,14 @@ static uint64_t pct_next(void) {
 static void pct_init(const char *arg) {
   char *end = NULL;
   pct_rng = (arg ? strtoull(arg, &end, 10) : 1) * 0x9E3779B97F4A7C15ULL + 1;
-  long depth = end && *end == ':' ? strtol(end + 1, NULL, 10) : 3;
+  long depth = 3, steps = 64;
+  if (end && *end == ':') depth = strtol(end + 1, &end, 10);
+  if (end && *end == ':') steps = strtol(end + 1, NULL, 10);
+  if (steps < 1) steps = 1;
   if (depth < 1) depth = 1;
   if (depth > SR_PCT_MAXD) depth = SR_PCT_MAXD;
   pct_n = (int)depth - 1;
-  for (int i = 0; i < pct_n; i++) pct_change[i] = (long)(pct_next() % SR_PCT_STEPS);
+  for (int i = 0; i < pct_n; i++) pct_change[i] = (long)(pct_next() % (uint64_t)steps);
 }
 static int pct_choose(int n, int kind) {
   long s = pct_step++;

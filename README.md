@@ -32,7 +32,7 @@ $ SPINEL_SCHED=replay:1011... ./account     # the same interleaving, every time
 ```
 
 `SPINEL_SCHED` is Spinel's own (`random:SEED`, `replay:STRING`); this
-library adds `pct:SEED[:DEPTH]`, a schedule with few, randomly placed
+library adds `pct:SEED[:DEPTH[:STEPS]]`, a schedule with few, randomly placed
 switches.
 
 ## Status
@@ -63,13 +63,49 @@ proposed upstream pull request, each on top of the one before:
 | S4 virtual clock | not done | `sleep` and IO waits are not replayed |
 | U1 `spinel --race` | not done | `bin/spinel-race` here plays its part |
 | T1-T4 bridge, reports | done | `src/race.c` |
-| T5 no false positives on Spinel's thread tests | see below | `tools/false_positives.sh` |
+| T5 no false positives on Spinel's thread tests | partial | 3 true, 8 false of 517 (below); `tools/false_positives.sh` |
 | T6 overhead | see below | `tools/overhead.sh` |
-| T7 PCT policy | partial | `pct:SEED[:DEPTH]`: change points without per-thread priorities |
+| T7 PCT policy | partial | `pct:SEED[:DEPTH[:STEPS]]`: change points without per-thread priorities |
 | Ractor | n/a | Spinel has no Ractor |
 | Fiber | n/a | fibers of one thread never run in parallel; they share the thread's identity |
 
-RESULTS_PLACEHOLDER
+## Results (macOS arm64, Apple clang 21)
+
+Detection (`make test`, test/race): the five racy samples (an instance
+variable `+=`, `<<` to a shared Array, `||=`, two plain writes with
+`SPINEL_WORKERS=1`, and a check-then-act) are reported at the right line
+with exit 66; the three race-free ones (Mutex, Queue hand-off, join) are not.
+
+Replay (`tools/replay_test.sh`): under `SPINEL_SCHED=random:SEED`,
+test/race/account.rb overdraws for 14 of the seeds 1-40. The printed
+`SPINEL_SCHED=replay:...` gave the same overdraft and the same output in 10
+of 10 runs. `pct:SEED:3:16` overdraws for 7 of 40 seeds; with the default
+`STEPS` of 64 (too many for this short program) for none.
+
+False positives (T5, `tools/false_positives.sh`): 517 of Spinel's threaded
+tests ran under the detector; 11 reported:
+
+| Tests | Cause | Kind |
+|-------|-------|------|
+| sched_busy_threads_all_start, sched_busy_worker_still_takes_turns, symbol_pool_grows_thread | a flag Array written by a thread and polled by main with no sync | true races (benign by intent) |
+| thread_concurrent_alloc, thread_block_params_typed, io_select_set_parks_thread, format_io_opt_edge, io_waiters_leave_out_of_order | threads write different elements of one Array | false positive: Array accesses are per object |
+| pool_recycle_parallel_sweep, gc_alloc_front_threads | an object's slot reused by another thread on a path with no alloc hook | false positive: missing hook |
+| trap_before_first_thread | a `Signal.trap` handler runs on an internal thread; signal delivery has no hook | false positive: missing hook |
+
+Six more tests print other output under TSan (stack overflow and fork
+tests); none of them reports a race.
+
+Overhead (T6, `tools/overhead.sh`, median of 3, wall seconds / peak MB):
+
+| Program | plain | `--instrument=access` (no tool) | detector |
+|---------|-------|------------------------|----------|
+| bench/mutex_counter.rb | 0.04 s / 18.9 | 0.09 s / 18.9 | 2.32 s / 70.1 |
+| bench/own_objects.rb | 0.09 s / 17.4 | 0.07 s / 17.5 | 2.27 s / 63.7 |
+| Spinel benchmark/bm_threaded_render.rb | 0.60 s / 511 | 0.55 s / 491 | 46.1 s / 1367 |
+
+The instrumentation alone costs little; TSan costs 25-77x time and 3-4x
+memory. Without H4 (the shared bit) every instance variable access goes to
+TSan, also on objects only one thread sees.
 
 ## Build
 

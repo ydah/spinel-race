@@ -14,7 +14,7 @@ SPINEL_BRANCH ?= instrument-access
 SPINEL_MASTER_REPO ?= https://github.com/matz/spinel.git
 SPINEL_COMMIT := $(shell cat SPINEL_COMMIT)
 CC = clang
-export SPINEL_DIR := $(abspath $(SPINEL_DIR))
+SPINEL_ABS = $(abspath $(SPINEL_DIR))
 
 .PHONY: build test check-hooks spinel upgrade_spinel check-spinel-master clean
 
@@ -43,7 +43,8 @@ check-hooks: $(SPINEL_DIR)/spinel
 	  { echo "spinel-race: $(SPINEL_DIR) has no scheduling policies (SPINEL_SCHED)"; exit 1; }
 
 test: build
-	sh tools/race_test.sh
+	SPINEL_DIR=$(SPINEL_ABS) sh tools/race_test.sh
+	SPINEL_DIR=$(SPINEL_ABS) sh tools/replay_test.sh
 
 upgrade_spinel:
 	git -C $(SPINEL_DIR) fetch --quiet $(SPINEL_REPO) $(SPINEL_BRANCH)
