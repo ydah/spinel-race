@@ -21,6 +21,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <unistd.h>
 
 #define SR_API __attribute__((visibility("default")))
 
@@ -97,8 +98,11 @@ void __sanitizer_set_report_fd(void *fd);
 
 /* TSan's own report text goes to /dev/null: the report callback prints the
    Ruby one. SPINEL_RACE_TSAN_TEXT=1 keeps TSan's text too. */
+static void sr_exit(void);
+
 __attribute__((constructor)) static void sr_init(void) {
   sr_ignore_sync();
+  atexit(sr_exit);
   const char *keep = getenv("SPINEL_RACE_TSAN_TEXT");
   if (!keep || !*keep || *keep == '0') {
     int fd = open("/dev/null", O_WRONLY);
@@ -115,7 +119,7 @@ __attribute__((constructor)) static void sr_init(void) {
    overrides these. Not weak: the Linux runtime's own default is weak, and
    of two weak definitions the linker may keep that one. */
 SR_API const char *__tsan_default_options(void) {
-  return "abort_on_error=0:history_size=4:ignore_interceptors_accesses=1:"
+  return "abort_on_error=0:exitcode=0:history_size=4:ignore_interceptors_accesses=1:"
          "ignore_noninstrumented_modules=1:report_mutex_bugs=0";
 }
 
@@ -197,6 +201,14 @@ static const char *sr_thread_name(void *rep, int tid) {
 
 /* TSan's report, in Ruby terms: where each of the two accesses is and which
    thread made it. TSan's own text follows, unless TSAN_OPTIONS hides it. */
+/* Reports printed, and reports left out: one whose accesses are both
+   outside the program's instrumented code (the runtime's own, which TSan
+   sees through its libc interceptors on some platforms), or one that is not
+   a data race (TSan's mutex checks know nothing of fibers). */
+static int sr_shown, sr_hidden;
+
+/* TSan's report, in Ruby terms: where each of the two accesses is and which
+   thread made it. */
 SR_API int __tsan_on_report(void *rep) {
   const char *desc;
   int count, nstack, nmop, nloc, nmutex, nthread, nunique;
@@ -204,25 +216,34 @@ SR_API int __tsan_on_report(void *rep) {
   if (!__tsan_get_report_data(rep, &desc, &count, &nstack, &nmop, &nloc, &nmutex, &nthread,
                               &nunique, sleep, 1))
     return 0;
-  fprintf(stderr, "spinel-race: %s\n", desc && !strcmp(desc, "data-race") ? "data race" : desc);
   const char *where[2] = { NULL, NULL };
-  int writes = 0;
+  int tids[2] = { 0, 0 }, wr[2] = { 0, 0 };
   for (int i = 0; i < nmop && i < 2; i++) {
-    int tid, size, write, atomic;
+    int size, atomic;
     void *addr, *tr[8] = { 0 };
-    if (!__tsan_get_report_mop(rep, (size_t)i, &tid, &addr, &size, &write, &atomic, tr, 8)) continue;
-    const char *at = sr_site(tr[0]);
-    where[i] = at;
-    writes += write;
-    fprintf(stderr, "  %s%s at %s by %s\n", i ? "previous " : "", write ? "write" : "read",
-            at ? at : "(runtime code)", sr_thread_name(rep, tid));
+    if (!__tsan_get_report_mop(rep, (size_t)i, &tids[i], &addr, &size, &wr[i], &atomic, tr, 8)) continue;
+    where[i] = sr_site(tr[0]);
   }
-  if (writes >= 1 && where[0] && where[1] && !strcmp(where[0], where[1]))
+  if (!desc || strcmp(desc, "data-race") || (!where[0] && !where[1])) { sr_hidden++; return 0; }
+  sr_shown++;
+  fprintf(stderr, "spinel-race: data race\n");
+  for (int i = 0; i < nmop && i < 2; i++)
+    fprintf(stderr, "  %s%s at %s by %s\n", i ? "previous " : "", wr[i] ? "write" : "read",
+            where[i] ? where[i] : "(runtime code)", sr_thread_name(rep, tids[i]));
+  if (wr[0] + wr[1] >= 1 && where[0] && where[1] && !strcmp(where[0], where[1]))
     fprintf(stderr, "  hint: two threads run this line with nothing ordering them (an update such as\n"
                     "        +=, ||= or << is a read and a write); hold one Mutex around it\n");
   const char *replay = sp_sched_replay();
   if (replay) fprintf(stderr, "  to run this schedule again: SPINEL_SCHED=replay:%s\n", replay);
   return 0;
+}
+
+/* The exit status is 66 when a race was printed (TSan's own exitcode is 0:
+   it would count the reports left out too). */
+static void sr_exit(void) {
+  if (sr_hidden && getenv("SPINEL_RACE_TSAN_TEXT"))
+    fprintf(stderr, "spinel-race: %d reports inside the runtime left out\n", sr_hidden);
+  if (sr_shown) { fflush(NULL); _exit(66); }
 }
 
 /* ---- SPINEL_SCHED=pct:SEED[:DEPTH[:STEPS]] ----
