@@ -112,8 +112,9 @@ __attribute__((constructor)) static void sr_init(void) {
    as accesses or as mutex misuse either: a runtime lock taken on one Ruby
    thread's fiber is released on another's. macOS has the two ignore flags
    on by default, Linux does not. The environment's TSAN_OPTIONS still
-   overrides these. */
-SR_API __attribute__((weak)) const char *__tsan_default_options(void) {
+   overrides these. Not weak: the Linux runtime's own default is weak, and
+   of two weak definitions the linker may keep that one. */
+SR_API const char *__tsan_default_options(void) {
   return "abort_on_error=0:history_size=4:ignore_interceptors_accesses=1:"
          "ignore_noninstrumented_modules=1:report_mutex_bugs=0";
 }
