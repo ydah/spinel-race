@@ -98,11 +98,8 @@ void __sanitizer_set_report_fd(void *fd);
 
 /* TSan's own report text goes to /dev/null: the report callback prints the
    Ruby one. SPINEL_RACE_TSAN_TEXT=1 keeps TSan's text too. */
-static void sr_exit(void);
-
 __attribute__((constructor)) static void sr_init(void) {
   sr_ignore_sync();
-  atexit(sr_exit);
   const char *keep = getenv("SPINEL_RACE_TSAN_TEXT");
   if (!keep || !*keep || *keep == '0') {
     int fd = open("/dev/null", O_WRONLY);
@@ -117,11 +114,11 @@ __attribute__((constructor)) static void sr_init(void) {
    the platform's default: on Linux either one also hides the program's own
    accesses (an interceptor's ignore begun on one fiber ends on another).
    The runtime's libc accesses that TSan sees there are left out by the
-   report callback. The exit status is sr_exit's. The environment's
+   report callback. The exit status is __tsan_on_finalize's. The environment's
    TSAN_OPTIONS still overrides these. Not weak: the Linux runtime's own
    default is weak, and of two weak definitions the linker may keep that one. */
 SR_API const char *__tsan_default_options(void) {
-  return "abort_on_error=0:exitcode=0:history_size=4:report_mutex_bugs=0";
+  return "abort_on_error=0:history_size=4:report_mutex_bugs=0";
 }
 
 /* ---- runtime events (lib/sp_event.h) ---- */
@@ -239,12 +236,14 @@ SR_API int __tsan_on_report(void *rep) {
   return 0;
 }
 
-/* The exit status is 66 when a race was printed (TSan's own exitcode is 0:
-   it would count the reports left out too). */
-static void sr_exit(void) {
+/* TSan asks at exit whether the run failed: it did when a race was
+   printed, not for the reports left out. A failed run exits with TSan's
+   exitcode, 66. */
+SR_API int __tsan_on_finalize(int failed) {
+  (void)failed;
   if (sr_hidden && getenv("SPINEL_RACE_TSAN_TEXT"))
     fprintf(stderr, "spinel-race: %d reports inside the runtime left out\n", sr_hidden);
-  if (sr_shown) { fflush(NULL); _exit(66); }
+  return sr_shown > 0;
 }
 
 /* ---- SPINEL_SCHED=pct:SEED[:DEPTH[:STEPS]] ----
