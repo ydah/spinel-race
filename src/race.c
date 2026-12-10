@@ -28,7 +28,6 @@
 /* ---- the TSan runtime ---- */
 void *__tsan_get_current_fiber(void);
 void *__tsan_create_fiber(unsigned flags);
-void __tsan_destroy_fiber(void *fiber);
 void __tsan_switch_to_fiber(void *fiber, unsigned flags);
 void __tsan_set_fiber_name(void *fiber, const char *name);
 void __tsan_read8_pc(void *addr, void *pc);
@@ -67,7 +66,6 @@ void sp_sched_register_policy(const sp_sched_policy *p);
 struct sr_thread {
   void *fiber;
   int ignoring;    /* AnnotateIgnoreSyncBegin done in this context */
-  int dead;        /* thread_end seen: destroy the fiber once off it */
   char name[64];
 };
 
@@ -146,10 +144,14 @@ SR_API void sp_hook_thread_switch(void *t, void **data) {
   __tsan_switch_to_fiber(to ? to->fiber : os_fiber, SR_NO_SYNC);
   cur = to;
   sr_ignore_sync();
-  if (from && from->dead) { __tsan_destroy_fiber(from->fiber); from->fiber = NULL; }
 }
 SR_API void sp_hook_thread_begin(void *t) { sr_acquire(t); }
-SR_API void sp_hook_thread_end(void *t) { sr_release(t); if (cur) cur->dead = 1; }
+/* A finished thread's fiber is never destroyed: TSan stops the program when
+   a fiber ends with its sync ignored, and ending the ignore first would let
+   the runtime's locks order the dead thread before every other one.
+   ponytail: one TSan fiber per Ruby thread leaks; pool them if programs
+   start millions of threads. */
+SR_API void sp_hook_thread_end(void *t) { sr_release(t); }
 SR_API void sp_hook_thread_join(void *t) { sr_acquire(t); }
 SR_API void sp_hook_mutex_lock(void *m) { sr_acquire(m); }
 SR_API void sp_hook_mutex_unlock(void *m) { sr_release(m); }
