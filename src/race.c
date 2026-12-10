@@ -111,19 +111,17 @@ __attribute__((constructor)) static void sr_init(void) {
 }
 
 /* TSan's flags that differ from its defaults. abort_on_error is on by
-   default on macOS, which would hide the exit code 66. The runtime is not
-   instrumented, and its libc calls (memcpy, pthread_mutex_*) must not count
-   as accesses or as mutex misuse either: a runtime lock taken on one Ruby
-   thread's fiber is released on another's. macOS ignores interceptor
-   accesses by default, Linux does not. (ignore_noninstrumented_modules is
-   left off: the program counts as not instrumented, and on Linux the flag
-   then hides its races too.) The exit status is sr_exit's. The
-   environment's TSAN_OPTIONS still
-   overrides these. Not weak: the Linux runtime's own default is weak, and
-   of two weak definitions the linker may keep that one. */
+   default on macOS, which would hide the exit status. Mutex checks are off:
+   a runtime lock taken on one Ruby thread's fiber is released on another's.
+   ignore_interceptors_accesses and ignore_noninstrumented_modules stay at
+   the platform's default: on Linux either one also hides the program's own
+   accesses (an interceptor's ignore begun on one fiber ends on another).
+   The runtime's libc accesses that TSan sees there are left out by the
+   report callback. The exit status is sr_exit's. The environment's
+   TSAN_OPTIONS still overrides these. Not weak: the Linux runtime's own
+   default is weak, and of two weak definitions the linker may keep that one. */
 SR_API const char *__tsan_default_options(void) {
-  return "abort_on_error=0:exitcode=0:history_size=4:ignore_interceptors_accesses=1:"
-         "report_mutex_bugs=0";
+  return "abort_on_error=0:exitcode=0:history_size=4:report_mutex_bugs=0";
 }
 
 /* ---- runtime events (lib/sp_event.h) ---- */

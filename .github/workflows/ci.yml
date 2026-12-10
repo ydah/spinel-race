@@ -21,15 +21,6 @@ jobs:
           key: spinel-${{ runner.os }}-${{ hashFiles('SPINEL_COMMIT') }}
       - name: Build Spinel at SPINEL_COMMIT and test
         run: make test CC=clang
-      - name: Diagnose (temporary)
-        if: always()
-        run: |
-          cd test/race
-          ../../bin/spinel-race counter.rb -o /tmp/counter
-          for o in "" "ignore_interceptors_accesses=0" "report_mutex_bugs=1"; do
-            echo "== TSAN_OPTIONS=$o"
-            SPINEL_RACE_TSAN_TEXT=1 TSAN_OPTIONS="$o" /tmp/counter 2>&1 | head -40 || true
-          done
 
   spinel-master:
     # The hooks are not upstream yet, so this fails at check-hooks until
