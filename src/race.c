@@ -176,6 +176,8 @@ __attribute__((constructor)) static void sr_init(void) {
    SIGSEGV and SIGBUS are the runtime's: its handler turns a stack overflow
    into SystemStackError, and installs itself only where no handler is.
    A child of fork starts its scheduler's threads again (die_after_fork).
+   On Linux TSan does not see the overflow handler leave by a longjmp, and
+   counts what runs after it as inside a signal (report_signal_unsafe).
    ignore_interceptors_accesses and ignore_noninstrumented_modules stay at
    the platform's default: on Linux either one also hides the program's own
    accesses (an interceptor's ignore begun on one fiber ends on another).
@@ -191,8 +193,27 @@ SR_API const char *__tsan_default_suppressions(void) {
   return "race:sp_\nrace:memcpy\nrace:memmove\nrace:memset\nrace:__tsan_tls_initialization\n";
 }
 
+#ifdef __linux__
+/* TSan's longjmp looks the jump buffer up in a list it keeps per context
+   and drops on each setjmp the buffers of deeper frames, by stack address.
+   A Fiber's stack shares its thread's context, so a setjmp on one stack
+   drops the other's buffers, and the jump back stops the program ("can't
+   find longjmp buf"). The program's longjmp goes to libc's; the bridge
+   keeps its own frame depth (sp_acc_leave). TSan's are weak aliases. */
+typedef void (*sr_jump_fn)(void *, int);
+static __attribute__((noreturn)) void sr_jump(const char *name, sr_jump_fn *fn, void *env, int val) {
+  if (!*fn) *fn = (sr_jump_fn)dlsym(RTLD_NEXT, name);
+  (*fn)(env, val);
+  __builtin_unreachable();
+}
+static sr_jump_fn sr_longjmp_fn, sr_siglongjmp_fn, sr__longjmp_fn;
+SR_API __attribute__((noreturn)) void longjmp(void *env, int val) { sr_jump("longjmp", &sr_longjmp_fn, env, val); }
+SR_API __attribute__((noreturn)) void siglongjmp(void *env, int val) { sr_jump("siglongjmp", &sr_siglongjmp_fn, env, val); }
+SR_API __attribute__((noreturn)) void _longjmp(void *env, int val) { sr_jump("_longjmp", &sr__longjmp_fn, env, val); }
+#endif
+
 SR_API const char *__tsan_default_options(void) {
-  return "abort_on_error=0:history_size=4:report_mutex_bugs=0:handle_segv=0:handle_sigbus=0:die_after_fork=0";
+  return "abort_on_error=0:history_size=4:report_mutex_bugs=0:handle_segv=0:handle_sigbus=0:die_after_fork=0:report_signal_unsafe=0";
 }
 
 /* ---- runtime events (lib/sp_event.h) ---- */
