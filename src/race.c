@@ -143,14 +143,25 @@ static void sr_exit(void) {
   if (*flag) { *flag = 0; AnnotateIgnoreSyncEnd(__FILE__, __LINE__); AnnotateIgnoreReadsEnd(__FILE__, __LINE__); }
 }
 
+#ifdef __linux__
+extern char _end[];
+#define SR_HEAP_LO (((uintptr_t)_end + 7) & ~(uintptr_t)7)
+#else
+#define SR_HEAP_LO 8
+#endif
+static uintptr_t sr_heap_lo = 8;
 __attribute__((constructor)) static void sr_init(void) {
+  sr_heap_lo = SR_HEAP_LO;
   pthread_key_create(&sr_os_key, sr_os_exit);
   sr_on_main_os = 1;
   atexit(sr_exit);
   sr_ignore_sync();
   /* The Java heap calls are the exported way to forget a range. The heap
-     is all memory: the runtime reuses slab slots and malloc blocks. */
-  __tsan_java_init(8, (uintptr_t)1 << 47);
+     is all memory the runtime allocates from: it reuses slab slots and
+     malloc blocks. A report on an address in it looks for the block below
+     it, one word at a time, so on Linux the heap starts above the
+     program's static data (globals) and the walk stays short. */
+  __tsan_java_init(sr_heap_lo, ((uintptr_t)1 << 47) - sr_heap_lo);
   const char *keep = getenv("SPINEL_RACE_TSAN_TEXT");
   if (!keep || !*keep || *keep == '0') {
     int fd = open("/dev/null", O_WRONLY);
@@ -274,7 +285,7 @@ SR_API void sp_hook_cond_wait(void *cv) { sr_acquire(cv); }
    range. The free first drops the block the last alloc made. */
 SR_API void sp_hook_alloc(void *p, size_t n) {
   uintptr_t b = (uintptr_t)p & ~(uintptr_t)7, e = ((uintptr_t)p + n + 7) & ~(uintptr_t)7;
-  if (e <= b) return;
+  if (e <= b || b < sr_heap_lo) return;
   __tsan_java_free(b, e - b);
   __tsan_java_alloc(b, e - b);
 }
