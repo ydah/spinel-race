@@ -109,8 +109,16 @@ void __sanitizer_set_report_fd(void *fd);
 
 /* TSan's own report text goes to /dev/null: the report callback prints the
    Ruby one. SPINEL_RACE_TSAN_TEXT=1 keeps TSan's text too. */
+/* At exit the main thread ends the ignore of the context it is in, which
+   TSan checks next (its exit handler was registered before this one). */
+static void sr_exit(void) {
+  int *flag = cur ? &cur->ignoring : &os_ignoring;
+  if (*flag) { *flag = 0; AnnotateIgnoreSyncEnd(__FILE__, __LINE__); }
+}
+
 __attribute__((constructor)) static void sr_init(void) {
   pthread_key_create(&sr_os_key, sr_os_exit);
+  atexit(sr_exit);
   sr_ignore_sync();
   const char *keep = getenv("SPINEL_RACE_TSAN_TEXT");
   if (!keep || !*keep || *keep == '0') {
