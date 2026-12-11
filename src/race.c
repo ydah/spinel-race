@@ -44,8 +44,9 @@ void __tsan_func_entry(void *pc);
 void __tsan_func_exit(void);
 void AnnotateIgnoreSyncBegin(const char *file, int line);
 void AnnotateIgnoreSyncEnd(const char *file, int line);
-void AnnotateIgnoreReadsBegin(const char *file, int line);
-void AnnotateIgnoreReadsEnd(const char *file, int line);
+/* reads and writes; unlike AnnotateIgnoreReads*, no trace events */
+void __tsan_ignore_thread_begin(void);
+void __tsan_ignore_thread_end(void);
 void AnnotateHappensBefore(const char *file, int line, void *addr);
 void AnnotateHappensAfter(const char *file, int line, void *addr);
 void __tsan_java_init(uintptr_t heap_begin, uintptr_t heap_size);
@@ -96,7 +97,7 @@ static __thread long os_depth;
 static pthread_key_t sr_os_key;
 static void sr_os_exit(void *arg) {
   (void)arg;
-  if (os_ignoring && !cur) { os_ignoring = 0; AnnotateIgnoreSyncEnd(__FILE__, __LINE__); AnnotateIgnoreReadsEnd(__FILE__, __LINE__); }
+  if (os_ignoring && !cur) { os_ignoring = 0; AnnotateIgnoreSyncEnd(__FILE__, __LINE__); __tsan_ignore_thread_end(); }
 }
 
 /* The context the worker is in ignores runtime synchronization. */
@@ -105,7 +106,7 @@ static void sr_ignore_sync(void) {
   if (!*flag) {
     *flag = 1;
     AnnotateIgnoreSyncBegin(__FILE__, __LINE__);
-    AnnotateIgnoreReadsBegin(__FILE__, __LINE__);   /* reads and writes */
+    __tsan_ignore_thread_begin();
     if (!cur) pthread_setspecific(sr_os_key, (void *)1);
   }
 }
@@ -140,7 +141,7 @@ static void sr_main_sees_traps(void) {
    TSan checks next (its exit handler was registered before this one). */
 static void sr_exit(void) {
   int *flag = cur ? &cur->ignoring : &os_ignoring;
-  if (*flag) { *flag = 0; AnnotateIgnoreSyncEnd(__FILE__, __LINE__); AnnotateIgnoreReadsEnd(__FILE__, __LINE__); }
+  if (*flag) { *flag = 0; AnnotateIgnoreSyncEnd(__FILE__, __LINE__); __tsan_ignore_thread_end(); }
 }
 
 #ifdef __linux__
@@ -299,17 +300,17 @@ SR_API void sp_acc_read(const void *addr, int site) {
   sp_sched_point();
   if (!cur && sr_on_main_os) sr_main_sees_traps();
   sr_ignore_sync();
-  AnnotateIgnoreReadsEnd(__FILE__, __LINE__);
+  __tsan_ignore_thread_end();
   __tsan_read8_pc((void *)addr, SR_PC(site));
-  AnnotateIgnoreReadsBegin(__FILE__, __LINE__);
+  __tsan_ignore_thread_begin();
 }
 SR_API void sp_acc_write(const void *addr, int site) {
   sp_sched_point();
   if (!cur && sr_on_main_os) sr_main_sees_traps();
   sr_ignore_sync();
-  AnnotateIgnoreReadsEnd(__FILE__, __LINE__);
+  __tsan_ignore_thread_end();
   __tsan_write8_pc((void *)addr, SR_PC(site));
-  AnnotateIgnoreReadsBegin(__FILE__, __LINE__);
+  __tsan_ignore_thread_begin();
 }
 
 /* A method's frame (lib/sp_access.h): TSan keeps a stack per fiber, so a
