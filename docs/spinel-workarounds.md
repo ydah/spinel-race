@@ -35,7 +35,10 @@ Commits: `c37cf0644` is the matz/spinel master these branches start from;
 - What should change in Spinel: the crash is in codegen; the backtrace runs
   `emit_or_take_back` -> `emit_op_hash_aref` -> ... -> `emit_object_call`
   (`src/codegen_call_*.c`).
-- Status: open.
+- Status: fixed upstream in 574782ae8c (PR #14689); the program above now
+  prints "fast". test/race/cache_or_assign.rb can go back to the Hash form
+  (`@settings ||= { ... }` read with `[]`) once the pin includes that
+  commit (the fork branches start from `c37cf0644`, before it).
 
 ## W2. Linux: the runtime's libc accesses reported as races
 
