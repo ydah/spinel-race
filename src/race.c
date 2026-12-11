@@ -129,6 +129,14 @@ __attribute__((constructor)) static void sr_init(void) {
    report callback. The exit status is __tsan_on_finalize's. The environment's
    TSAN_OPTIONS still overrides these. Not weak: the Linux runtime's own
    default is weak, and of two weak definitions the linker may keep that one. */
+/* Races TSan sees inside the runtime (through its libc interceptors on
+   Linux: memcpy in a fiber switch, TLS set-up) are not the program's. A
+   suppressed report does not count toward the exit status. A frame of the
+   program's own accesses has no name, so none of these match it. */
+SR_API const char *__tsan_default_suppressions(void) {
+  return "race:sp_\nrace:memcpy\nrace:memmove\nrace:memset\nrace:__tsan_tls_initialization\n";
+}
+
 SR_API const char *__tsan_default_options(void) {
   return "abort_on_error=0:history_size=4:report_mutex_bugs=0";
 }
