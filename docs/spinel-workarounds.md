@@ -5,7 +5,8 @@ fix. Add an entry here whenever a new one is added, and remove the
 workaround when the entry is fixed upstream.
 
 Commits: `c37cf0644` is the matz/spinel master these branches start from;
-`a93b3ad66` is the fork's `instrument-access` (the pin in `SPINEL_COMMIT`);
+`7d05e0575` is the fork's `sync-hooks`, the tip of the stack (the pin in
+`SPINEL_COMMIT`);
 `9c5bbbc5e` is a later matz/spinel checkout.
 
 ## W1. Compiler SIGSEGV on `@x ||= { ... }` read through `[]` in a thread block
@@ -69,26 +70,72 @@ Commits: `c37cf0644` is the matz/spinel master these branches start from;
 
 ## W4. Races in Spinel's own threaded tests
 
-- Seen at: `c37cf0644`; checked on `1852c8a8a`.
-- Symptom: three tests poll a flag Array or local written by another thread
-  with no synchronization. They pass, but they are data races:
+- Seen at: `c37cf0644`; checked on `7d05e0575`.
+- Symptom: 19 tests poll a flag written by another thread with no
+  synchronization (`until stop`, `Thread.pass until $go`,
+  `break if $stop`), or order two threads by `sleep` alone. They pass, but
+  they are data races:
 
   ```
   SPINEL_DIR=../spinel-race-core sh tools/false_positives.sh \
-    $SPINEL_DIR/test/sched_busy_threads_all_start.rb \
-    $SPINEL_DIR/test/sched_busy_worker_still_takes_turns.rb \
-    $SPINEL_DIR/test/symbol_pool_grows_thread.rb
-  # 3 run, 3 reported
+    $SPINEL_DIR/test/sched_busy_threads_all_start.rb   # 1 run, 1 reported
   ```
 
-  For example `sched_busy_threads_all_start.rb`: line 19 reads `stop` in the
-  spinners, line 26 writes it on main.
-- What this repo does: README's T5 table lists them as true races and the
-  zero false-positive count excludes them.
+  The 19: fiber_kill_self, int_walks_chunked_polls,
+  io_nonblock_toggle_beside_write_nonblock, iter_chunked_polls,
+  loop_chunked_polls, range_each_chunked_polls,
+  sched_busy_threads_all_start, sched_busy_worker_still_takes_turns,
+  sched_workers_one_io_while_queue_busy,
+  sched_workers_one_main_runs_threads, slow_pass_safepoint,
+  symbol_pool_grows_thread, thread_io_beside_busy_threads,
+  thread_park_keeps_returned_string,
+  thread_pass_child_of_blocked_helper(_at_cap), thread_preempt_after_io_wake,
+  thread_stop_wakeup, thread_wake_preempt. For example
+  `sched_busy_threads_all_start.rb`: line 19 reads `stop` in the spinners,
+  line 26 writes it on main.
+- What this repo does: README's T5 table lists them as true races; the
+  false-positive count excludes them.
 - What should change in Spinel: these tests (in `test/`) could use a Queue
   or a Mutex for the flag; they test the scheduler's busy-loop behaviour,
   so the race may be intended.
 - Status: open (not reported upstream).
+
+## W5. TSan takes SIGSEGV before Spinel's stack overflow handler
+
+- Seen at: `7d05e0575` (macOS arm64).
+- Symptom: under the detector a stack overflow kills the program
+  ("ThreadSanitizer: stack-overflow ... ABORTING", exit 66) where Spinel
+  raises SystemStackError. Spinel installs its SIGSEGV/SIGBUS handler only
+  where no SA_SIGINFO handler is installed yet, and TSan's is.
+
+  ```
+  TSAN_OPTIONS=handle_segv=1 ./prog    # prog: bin/spinel-race of test/thread_stack_overflow_rescued.rb
+  # ThreadSanitizer:DEADLYSIGNAL ... stack-overflow, exit 66
+  ```
+
+- What this repo does: `handle_segv=0:handle_sigbus=0` in
+  `__tsan_default_options` (`src/race.c`), so Spinel's handler is the one.
+- What should change in Spinel: nothing needed for the detector; a way to
+  make the runtime's handler take over (or chain to the one it finds)
+  would make the option unnecessary.
+- Status: open.
+
+## W6. A fork child restarts the scheduler's threads
+
+- Seen at: `7d05e0575` (macOS arm64).
+- Symptom: TSan stops a forked child that starts threads: "starting new
+  threads after multi-threaded fork is not supported. Dying". Spinel's
+  child of `fork` starts its workers and monitor again.
+
+  ```
+  TSAN_OPTIONS=die_after_fork=1 ./prog # prog: bin/spinel-race of test/fork_child_scheduler.rb
+  # the child dies; its lines are missing from the output
+  ```
+
+- What this repo does: `die_after_fork=0` in `__tsan_default_options`.
+- What should change in Spinel: nothing; recorded because the option hides
+  TSan's warning.
+- Status: open.
 
 ## Fixed on fork branches
 
@@ -105,3 +152,4 @@ branches (one per planned pull request), not worked around here:
 | `sleep` and timed waits on the real clock under a policy; a policy could not tell threads apart (PCT priorities) | `sched-clock` |
 | every object checked, even ones no other thread can reach | `shared-bit` |
 | no `spinel --race` / `spin test --race` | `race-driver` |
+| no hook for `#raise`/`#kill`/`abort_on_exception` delivery, for data through pipes and sockets, or for a fault handler that leaves by a raise; sharing walked the roots of running threads | `sync-hooks` |

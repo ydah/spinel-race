@@ -23,6 +23,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <unistd.h>
+#include <sys/stat.h>
 
 #define SR_API __attribute__((visibility("default"), used))
 
@@ -153,6 +154,9 @@ __attribute__((constructor)) static void sr_init(void) {
 /* TSan's flags that differ from its defaults. abort_on_error is on by
    default on macOS, which would hide the exit status. Mutex checks are off:
    a runtime lock taken on one Ruby thread's fiber is released on another's.
+   SIGSEGV and SIGBUS are the runtime's: its handler turns a stack overflow
+   into SystemStackError, and installs itself only where no handler is.
+   A child of fork starts its scheduler's threads again (die_after_fork).
    ignore_interceptors_accesses and ignore_noninstrumented_modules stay at
    the platform's default: on Linux either one also hides the program's own
    accesses (an interceptor's ignore begun on one fiber ends on another).
@@ -169,7 +173,7 @@ SR_API const char *__tsan_default_suppressions(void) {
 }
 
 SR_API const char *__tsan_default_options(void) {
-  return "abort_on_error=0:history_size=4:report_mutex_bugs=0";
+  return "abort_on_error=0:history_size=4:report_mutex_bugs=0:handle_segv=0:handle_sigbus=0:die_after_fork=0";
 }
 
 /* ---- runtime events (lib/sp_event.h) ---- */
@@ -222,6 +226,41 @@ SR_API void sp_hook_mutex_unlock(void *m) { sr_release(m); }
 SR_API void sp_hook_queue_push(void *q) { sr_release(q); }
 SR_API void sp_hook_queue_pop(void *q) { sr_acquire(q); }
 SR_API void sp_hook_cond_signal(void *cv) { sr_release(cv); }
+/* An interrupt (#raise, #kill, an exception passed on to main) is a message
+   from the sender to the fiber that takes it. */
+SR_API void sp_hook_interrupt_send(void *f) { sr_release(f); }
+SR_API void sp_hook_interrupt_take(void *f) { sr_acquire(f); }
+/* Bytes written to a pipe, a socket or a file and read back order the
+   writer before the reader. Both ends of a pipe are one file (st_dev,
+   st_ino); each file gets a byte of sr_files as its sync address.
+   ponytail: a fixed table of 4096 files, shared when full (a few extra
+   orders, never a false report). */
+#define SR_NFILES 4096
+static char sr_files[SR_NFILES];
+/* The two ends of a pipe or socket pair are two files: sp_hook_io_pair
+   maps each end (by fd, checked by inode) to the first end's address. */
+#define SR_NFDS 1024
+static struct { uint64_t ino; void *addr; } sr_pairs[SR_NFDS];
+static void *sr_file_addr(int fd) {
+  struct stat st;
+  if (fstat(fd, &st) != 0) return NULL;
+  if (fd >= 0 && fd < SR_NFDS && sr_pairs[fd].addr && sr_pairs[fd].ino == (uint64_t)st.st_ino)
+    return sr_pairs[fd].addr;
+  uint64_t k = ((uint64_t)st.st_dev * 0x9E3779B97F4A7C15ULL) ^ (uint64_t)st.st_ino;
+  return &sr_files[(k ^ (k >> 29)) % SR_NFILES];
+}
+/* TSan clears the ignore when it calls a signal handler and sets it back
+   when the handler returns. A stack overflow handler raises instead. */
+SR_API void sp_hook_signal_escape(void) { if (cur) cur->ignoring = 0; else os_ignoring = 0; }
+SR_API void sp_hook_io_pair(int a, int b) {
+  void *p = sr_file_addr(a);
+  struct stat st;
+  if (!p || b < 0 || b >= SR_NFDS || a < 0 || a >= SR_NFDS || fstat(b, &st) != 0) return;
+  sr_pairs[b].ino = (uint64_t)st.st_ino; sr_pairs[b].addr = p;
+  if (fstat(a, &st) == 0) { sr_pairs[a].ino = (uint64_t)st.st_ino; sr_pairs[a].addr = p; }
+}
+SR_API void sp_hook_io_write(int fd) { void *a = sr_file_addr(fd); if (a) sr_release(a); }
+SR_API void sp_hook_io_read(int fd) { void *a = sr_file_addr(fd); if (a) sr_acquire(a); }
 SR_API void sp_hook_cond_wait(void *cv) { sr_acquire(cv); }
 /* A reused slot must not keep the last owner's accesses.
    AnnotateNewMemory is a no-op in current TSan; java_alloc resets the
@@ -250,15 +289,18 @@ SR_API void sp_acc_write(const void *addr, int site) {
 }
 
 /* A method's frame (lib/sp_access.h): TSan keeps a stack per fiber, so a
-   report shows the methods each access ran in. */
+   report shows the methods each access ran in. That stack holds 64K
+   frames; a deeper recursion (one that ends in SystemStackError) keeps
+   the outer ones. */
+#define SR_MAX_FRAMES 30000
 SR_API long sp_acc_enter(int site) {
   long *d = cur ? &cur->depth : &os_depth;
-  __tsan_func_entry(SR_PC(site));
+  if (*d < SR_MAX_FRAMES) __tsan_func_entry(SR_PC(site));
   return (*d)++;
 }
 SR_API void sp_acc_leave(long *depth) {
   long *d = cur ? &cur->depth : &os_depth;
-  while (*d > *depth) { __tsan_func_exit(); (*d)--; }
+  while (*d > *depth) { if (--(*d) < SR_MAX_FRAMES) __tsan_func_exit(); }
 }
 
 /* The Ruby place of a PC from a report's trace, or NULL for a PC no access

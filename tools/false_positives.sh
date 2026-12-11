@@ -2,22 +2,25 @@
 # T5: runs spinel's own threaded tests under the detector. Those tests are
 # race-free by intent, so every report is a false positive (or a real race
 # in a test). Prints one line per test that reports, then a count.
-#   tools/false_positives.sh [test.rb ...]   (default: SPINEL_DIR/test/*.rb that use threads)
+#   tools/false_positives.sh [test.rb ...]   (default: test/race/existing.txt,
+#   paths in SPINEL_DIR: its tests that use threads)
 set -u
 cd "$(dirname "$0")/.." || exit 1
 here=$(pwd)
 : "${SPINEL_DIR:=$here/spinel}"
 tmp=$(mktemp -d "${TMPDIR:-/tmp}/race_fp.XXXXXX") || exit 1
 trap 'rm -rf "$tmp"' EXIT
-[ $# -gt 0 ] || set -- $(grep -l -E '\b(Thread|Queue|Mutex|ConditionVariable)\b' "$SPINEL_DIR"/test/*.rb)
+[ $# -gt 0 ] || set -- $(sed "s|^|$SPINEL_DIR/|" test/race/existing.txt)
 ran=0 reported=0 skipped=0 differ=0
 for rb in "$@"; do
   name=$(basename "$rb" .rb)
   if [ -f "$rb.args" ] || [ -f "$rb.stdin" ] || [ -f "$rb.opt" ] || [ ! -f "$rb.expected" ]; then
     skipped=$((skipped + 1)); continue
   fi
-  if ! bin/spinel-race "$rb" -o "$tmp/$name" >/dev/null 2>&1; then skipped=$((skipped + 1)); continue; fi
-  (cd "$(dirname "$rb")" && perl -e 'alarm 60; exec @ARGV' "$tmp/$name") >"$tmp/out" 2>"$tmp/err" </dev/null
+  # from the directory above the test, as spinel's own harness runs it
+  root=$(dirname "$(dirname "$rb")") rel=$(basename "$(dirname "$rb")")/$name.rb
+  if ! (cd "$root" && "$here/bin/spinel-race" "$rel" -o "$tmp/$name") >/dev/null 2>&1; then skipped=$((skipped + 1)); continue; fi
+  (cd "$root" && perl -e 'alarm 60; exec @ARGV' "$tmp/$name") >"$tmp/out" 2>"$tmp/err" </dev/null
   ran=$((ran + 1))
   if grep -q '^spinel-race:' "$tmp/err"; then
     reported=$((reported + 1))

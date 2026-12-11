@@ -47,72 +47,90 @@ proposed upstream pull request, each on top of the one before:
 | PR2 | `sched-policy` | S1, S2, S3 | `SPINEL_SCHED` policies, switch points, replay |
 | PR3 | `writes-recv-flag` | R1 | `BOPF_WRITES_RECV` on builtin rows that change their receiver |
 | PR4 | `instrument-access` | H3 | `--instrument=access`, `lib/sp_access.h`, counting demo |
+| PR4b | `access-coverage` | H3 | globals, class variables, captured locals, Strings, attrs, Array elements, method frames, alloc hook on slab and pool reuse |
+| PR2b | `sched-clock` | S4, T7 | virtual clock under a policy; `choose_threads` (thread ids for a priority policy); trap hooks |
+| PR5 | `shared-bit` | H4 | `shared` bit in `sp_gc_hdr`; only shared objects are checked |
+| PR6 | `race-driver` | U1 | `spinel --race`, `spin test --race --schedules=N`, `docs/race.md`, `make race-test` |
+| PR7 | `sync-hooks` | T5 | hooks for `#raise`/`#kill`/`abort_on_exception` delivery, pipe and socket data, a fault handler that raises; sharing reads only the program's globals |
 
 Where this repo goes around a Spinel problem instead of fixing it there:
 [docs/spinel-workarounds.md](docs/spinel-workarounds.md).
 
-`SPINEL_COMMIT` pins the tip of `instrument-access`, which carries all four.
+`SPINEL_COMMIT` pins the tip of `sync-hooks`, which carries all of them.
 `make build` checks the checkout for each hook and stops if one is missing.
 
 | Milestone | Status | Notes |
 |-----------|--------|-------|
 | R0 decision | done | TSan path chosen; evidence in docs/r0.md |
-| H1 event hooks | done | PR1 |
+| H1 event hooks | done | PR1, PR7 |
 | H2 runtime sync hidden | done | not needed as a hook: the bridge ignores TSan's inferred sync (docs/r0.md) |
-| H3 access instrumentation | partial | instance variables and Array/Hash builtin calls; not globals, class variables, captured locals, Strings (docs/design.md) |
-| H4 shared bit | not done | every access is checked; overhead numbers below are without it |
+| H3 access instrumentation | done | PR4, PR4b: ivars, globals, class variables, captured locals, Strings, attrs, Array/Hash elements, method frames |
+| H4 shared bit | done | PR5: only objects reachable by another thread are checked; `SPINEL_ACC_ALL=1` checks all |
 | R1 writes-receiver flag | done | PR3 |
 | S1-S3 scheduler policies, replay | done | PR2 |
-| S4 virtual clock | not done | `sleep` and IO waits are not replayed |
-| U1 `spinel --race` | not done | `bin/spinel-race` here plays its part |
+| S4 virtual clock | done | PR2b: `sleep` and timed waits run on a virtual clock under a policy |
+| U1 `spinel --race` | done | PR6: `spinel --race`, `spin test --race --schedules=N` |
 | T1-T4 bridge, reports | done | `src/race.c` |
-| T5 no false positives on Spinel's thread tests | partial | 3 true, 8 false of 517 (below); `tools/false_positives.sh` |
-| T6 overhead | see below | `tools/overhead.sh` |
-| T7 PCT policy | partial | `pct:SEED[:DEPTH[:STEPS]]`: change points without per-thread priorities |
+| T5 no false positives on Spinel's thread tests | done | 0 false of 517 on macOS; 19 true races (below) |
+| T6 overhead | done | below, `tools/overhead.sh` |
+| T7 PCT policy | done | `pct:SEED[:DEPTH[:STEPS]]` with per-thread priorities (`choose_threads`) |
 | Ractor | n/a | Spinel has no Ractor |
 | Fiber | n/a | fibers of one thread never run in parallel; they share the thread's identity |
 
 ## Results (macOS arm64, Apple clang 21)
 
 `make test` (the samples and the replay test) also passes in CI on Linux
-(ubuntu-latest, clang); docs/r0.md lists what Linux needed. The T5 and T6
-numbers below are from macOS.
+(ubuntu-latest, clang); docs/r0.md lists what Linux needed. The T5 job
+also runs in CI on demand (`false-positives`, workflow_dispatch).
 
-Detection (`make test`, test/race): the five racy samples (an instance
-variable `+=`, `<<` to a shared Array, `||=`, two plain writes with
-`SPINEL_WORKERS=1`, and a check-then-act) are reported at the right line
-with exit 66; the three race-free ones (Mutex, Queue hand-off, join) are not.
+Detection (`make test`, test/race): the racy samples (an instance variable
+`+=`, `<<` to a shared Array, `||=`, a captured local, a global, two plain
+writes with `SPINEL_WORKERS=1`, a check-then-act) are reported at the right
+line with exit 66; the race-free ones (Mutex, Queue hand-off, join,
+per-thread elements) are not.
 
 Replay (`tools/replay_test.sh`): under `SPINEL_SCHED=random:SEED`,
-test/race/account.rb overdraws for 14 of the seeds 1-40. The printed
-`SPINEL_SCHED=replay:...` gave the same overdraft and the same output in 10
-of 10 runs. `pct:SEED:3:16` overdraws for 7 of 40 seeds; with the default
-`STEPS` of 64 (too many for this short program) for none.
+test/race/account.rb overdraws for some seeds; the printed
+`SPINEL_SCHED=replay:...` gives the same overdraft and output every run.
+Under a policy, `sleep` and timed waits use a virtual clock (S4): of 1599
+runs of Spinel's tests under `random:1..3`, run twice each, 10 differed
+between the two runs, all waiting on a socket, a pipe or a blocking C call
+(52 before the virtual clock).
 
-False positives (T5, `tools/false_positives.sh`): 517 of Spinel's threaded
-tests ran under the detector; 11 reported:
+Schedules (T7, `tools/pct_compare.sh 1000`, bench/check_then_act.rb, seeds
+that make the check-then-act build twice):
 
-| Tests | Cause | Kind |
-|-------|-------|------|
-| sched_busy_threads_all_start, sched_busy_worker_still_takes_turns, symbol_pool_grows_thread | a flag Array written by a thread and polled by main with no sync | true races (benign by intent) |
-| thread_concurrent_alloc, thread_block_params_typed, io_select_set_parks_thread, format_io_opt_edge, io_waiters_leave_out_of_order | threads write different elements of one Array | false positive: Array accesses are per object |
-| pool_recycle_parallel_sweep, gc_alloc_front_threads | an object's slot reused by another thread on a path with no alloc hook | false positive: missing hook |
-| trap_before_first_thread | a `Signal.trap` handler runs on an internal thread; signal delivery has no hook | false positive: missing hook |
+| Policy | seeds of 1000 | first seed |
+|--------|---------------|------------|
+| `random:SEED` | 330 | 2 |
+| `pct:SEED:3:16` | 184 | 3 |
+| `pct:SEED:2:16` | 121 | 2 |
 
-Six more tests print other output under TSan (stack overflow and fork
-tests); none of them reports a race.
+False positives (T5, `tools/false_positives.sh`, the 533 tests in
+test/race/existing.txt): 517 ran (16 need args or stdin), 19 reported.
+All 19 are true races in the tests: a flag polled with no sync
+(`until stop`, `Thread.pass until $go`, `break if $stop`), or two threads
+ordered by `sleep` alone (docs/spinel-workarounds.md W4). One test prints
+other output: backtrace_locations_raise_frame expects a release build's
+backtrace, and `--race` builds with `-g` (as `spinel -g` does).
 
-Overhead (T6, `tools/overhead.sh`, median of 3, wall seconds / peak MB):
+The earlier false positives and what fixed them: per-element Array access
+(PR4b), alloc hooks on slot reuse (PR4b), `Signal.trap` procs (PR4b),
+`abort_on_exception` and `#raise` delivery, data through a pipe (PR7).
 
-| Program | plain | `--instrument=access` (no tool) | detector |
-|---------|-------|------------------------|----------|
-| bench/mutex_counter.rb | 0.04 s / 18.9 | 0.09 s / 18.9 | 2.32 s / 70.1 |
-| bench/own_objects.rb | 0.09 s / 17.4 | 0.07 s / 17.5 | 2.27 s / 63.7 |
-| Spinel benchmark/bm_threaded_render.rb | 0.60 s / 511 | 0.55 s / 491 | 46.1 s / 1367 |
+Overhead (T6, `tools/overhead.sh`, median of 3, wall seconds / peak MB;
+`all` is the detector with the shared bit off):
 
-The instrumentation alone costs little; TSan costs 25-77x time and 3-4x
-memory. Without H4 (the shared bit) every instance variable access goes to
-TSan, also on objects only one thread sees.
+| Program | plain | `--instrument=access` | detector | all |
+|---------|-------|-----------------------|----------|-----|
+| bench/check_then_act.rb | 0.00 / 14.9 | 0.00 / 14.9 | 1.88 / 60.9 | 1.40 / 61.2 |
+| bench/mutex_counter.rb | 0.02 / 19.0 | 0.03 / 19.0 | 2.44 / 75.2 | 2.45 / 74.5 |
+| bench/own_objects.rb | 0.00 / 17.5 | 0.00 / 17.5 | 2.21 / 72.4 | 2.22 / 72.6 |
+| Spinel benchmark/bm_threaded_render.rb | 0.33 / 449 | 0.33 / 522 | 3.10 / 1834 | 3.05 / 1608 |
+
+The instrumentation alone costs nothing measurable. The detector costs
+about 2 s of TSan start-up, then about 10x time and 4x memory. The
+shared bit does not change these numbers: the time is TSan's own.
 
 ## Build
 

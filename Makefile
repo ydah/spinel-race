@@ -10,7 +10,7 @@
 # commit of the fork's branch (README.md).
 SPINEL_DIR ?= spinel
 SPINEL_REPO ?= https://github.com/ydah/spinel.git
-SPINEL_BRANCH ?= instrument-access
+SPINEL_BRANCH ?= sync-hooks
 SPINEL_MASTER_REPO ?= https://github.com/matz/spinel.git
 SPINEL_COMMIT := $(shell cat SPINEL_COMMIT)
 CC = clang
@@ -41,6 +41,8 @@ check-hooks: $(SPINEL_DIR)/spinel
 	  { echo "spinel-race: $(SPINEL_DIR) has no --instrument=access"; exit 1; }
 	@grep -q 'sp_sched_register_policy' $(SPINEL_DIR)/lib/sp_sched.h || \
 	  { echo "spinel-race: $(SPINEL_DIR) has no scheduling policies (SPINEL_SCHED)"; exit 1; }
+	@grep -q 'sp_hook_io_pair' $(SPINEL_DIR)/lib/sp_event.h && grep -q 'sp_share' $(SPINEL_DIR)/lib/sp_gc.h || \
+	  { echo "spinel-race: $(SPINEL_DIR) has no interrupt and I/O hooks or no shared bit"; exit 1; }
 
 test: build
 	SPINEL_DIR=$(SPINEL_ABS) sh tools/race_test.sh
