@@ -48,6 +48,9 @@ proposed upstream pull request, each on top of the one before:
 | PR3 | `writes-recv-flag` | R1 | `BOPF_WRITES_RECV` on builtin rows that change their receiver |
 | PR4 | `instrument-access` | H3 | `--instrument=access`, `lib/sp_access.h`, counting demo |
 
+Where this repo goes around a Spinel problem instead of fixing it there:
+[docs/spinel-workarounds.md](docs/spinel-workarounds.md).
+
 `SPINEL_COMMIT` pins the tip of `instrument-access`, which carries all four.
 `make build` checks the checkout for each hook and stops if one is missing.
 

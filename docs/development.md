@@ -42,6 +42,9 @@ needs work.
 
 ## When a change of spinel breaks a check
 
+A failure that Spinel should fix, and that this repo goes around instead,
+gets an entry in [spinel-workarounds.md](spinel-workarounds.md).
+
 | What fails | Likely cause | What to do |
 |---|---|---|
 | `make spinel` | the build of spinel changed (a new `make deps` step, a renamed target) | follow the README of spinel and change the target `spinel` of the Makefile |
