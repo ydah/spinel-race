@@ -74,10 +74,23 @@ struct sr_thread {
 static __thread struct sr_thread *cur;
 static __thread int os_ignoring;
 
+/* An OS thread's own context ends its ignore before the thread ends: TSan
+   on Linux stops the program when a thread finishes with sync ignored. Its
+   key destructors run before TSan's own end of the thread. */
+static pthread_key_t sr_os_key;
+static void sr_os_exit(void *arg) {
+  (void)arg;
+  if (os_ignoring && !cur) { os_ignoring = 0; AnnotateIgnoreSyncEnd(__FILE__, __LINE__); }
+}
+
 /* The context the worker is in ignores runtime synchronization. */
 static void sr_ignore_sync(void) {
   int *flag = cur ? &cur->ignoring : &os_ignoring;
-  if (!*flag) { *flag = 1; AnnotateIgnoreSyncBegin(__FILE__, __LINE__); }
+  if (!*flag) {
+    *flag = 1;
+    AnnotateIgnoreSyncBegin(__FILE__, __LINE__);
+    if (!cur) pthread_setspecific(sr_os_key, (void *)1);
+  }
 }
 static void sr_release(void *a) {
   sr_ignore_sync();
@@ -97,6 +110,7 @@ void __sanitizer_set_report_fd(void *fd);
 /* TSan's own report text goes to /dev/null: the report callback prints the
    Ruby one. SPINEL_RACE_TSAN_TEXT=1 keeps TSan's text too. */
 __attribute__((constructor)) static void sr_init(void) {
+  pthread_key_create(&sr_os_key, sr_os_exit);
   sr_ignore_sync();
   const char *keep = getenv("SPINEL_RACE_TSAN_TEXT");
   if (!keep || !*keep || *keep == '0') {
