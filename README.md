@@ -71,6 +71,10 @@ proposed upstream pull request, each on top of the one before:
 
 ## Results (macOS arm64, Apple clang 21)
 
+`make test` (the samples and the replay test) also passes in CI on Linux
+(ubuntu-latest, clang); docs/r0.md lists what Linux needed. The T5 and T6
+numbers below are from macOS.
+
 Detection (`make test`, test/race): the five racy samples (an instance
 variable `+=`, `<<` to a shared Array, `||=`, two plain writes with
 `SPINEL_WORKERS=1`, and a check-then-act) are reported at the right line

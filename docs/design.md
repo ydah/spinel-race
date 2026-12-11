@@ -40,3 +40,6 @@ spinel-race checks a Spinel program for data races with ThreadSanitizer
 - Fibers inside one Ruby thread share its TSan identity (they never run in
   parallel).
 - Ractor is not supported by Spinel, so there is nothing to check.
+- A finished thread's TSan fiber is kept, not destroyed (one per thread).
+- Races TSan sees inside the runtime itself are suppressed (`sp_*`, `mem*`);
+  a race between a program access and a runtime memcpy is suppressed too.
