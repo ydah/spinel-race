@@ -13,6 +13,9 @@
      runtime's own pthread locks and atomics (AnnotateIgnoreSyncBegin). The
      happens-before edges come only from the Ruby-level events below, each
      made with the ignore lifted for one call.
+   - It ignores memory accesses too, but for the program's own (sp_acc_*):
+     the runtime's memcpy and friends, which TSan's Linux interceptors see,
+     are not Ruby accesses.
    - Ruby accesses carry a site number as their PC. The report callback maps
      the numbers back to Ruby files and lines. */
 #define _GNU_SOURCE   /* dladdr, Dl_info on Linux */
@@ -41,6 +44,8 @@ void __tsan_func_entry(void *pc);
 void __tsan_func_exit(void);
 void AnnotateIgnoreSyncBegin(const char *file, int line);
 void AnnotateIgnoreSyncEnd(const char *file, int line);
+void AnnotateIgnoreReadsBegin(const char *file, int line);
+void AnnotateIgnoreReadsEnd(const char *file, int line);
 void AnnotateHappensBefore(const char *file, int line, void *addr);
 void AnnotateHappensAfter(const char *file, int line, void *addr);
 void __tsan_java_init(uintptr_t heap_begin, uintptr_t heap_size);
@@ -91,7 +96,7 @@ static __thread long os_depth;
 static pthread_key_t sr_os_key;
 static void sr_os_exit(void *arg) {
   (void)arg;
-  if (os_ignoring && !cur) { os_ignoring = 0; AnnotateIgnoreSyncEnd(__FILE__, __LINE__); }
+  if (os_ignoring && !cur) { os_ignoring = 0; AnnotateIgnoreSyncEnd(__FILE__, __LINE__); AnnotateIgnoreReadsEnd(__FILE__, __LINE__); }
 }
 
 /* The context the worker is in ignores runtime synchronization. */
@@ -100,6 +105,7 @@ static void sr_ignore_sync(void) {
   if (!*flag) {
     *flag = 1;
     AnnotateIgnoreSyncBegin(__FILE__, __LINE__);
+    AnnotateIgnoreReadsBegin(__FILE__, __LINE__);   /* reads and writes */
     if (!cur) pthread_setspecific(sr_os_key, (void *)1);
   }
 }
@@ -134,7 +140,7 @@ static void sr_main_sees_traps(void) {
    TSan checks next (its exit handler was registered before this one). */
 static void sr_exit(void) {
   int *flag = cur ? &cur->ignoring : &os_ignoring;
-  if (*flag) { *flag = 0; AnnotateIgnoreSyncEnd(__FILE__, __LINE__); }
+  if (*flag) { *flag = 0; AnnotateIgnoreSyncEnd(__FILE__, __LINE__); AnnotateIgnoreReadsEnd(__FILE__, __LINE__); }
 }
 
 __attribute__((constructor)) static void sr_init(void) {
@@ -281,12 +287,18 @@ SR_API void sp_hook_alloc(void *p, size_t n) {
 SR_API void sp_acc_read(const void *addr, int site) {
   sp_sched_point();
   if (!cur && sr_on_main_os) sr_main_sees_traps();
+  sr_ignore_sync();
+  AnnotateIgnoreReadsEnd(__FILE__, __LINE__);
   __tsan_read8_pc((void *)addr, SR_PC(site));
+  AnnotateIgnoreReadsBegin(__FILE__, __LINE__);
 }
 SR_API void sp_acc_write(const void *addr, int site) {
   sp_sched_point();
   if (!cur && sr_on_main_os) sr_main_sees_traps();
+  sr_ignore_sync();
+  AnnotateIgnoreReadsEnd(__FILE__, __LINE__);
   __tsan_write8_pc((void *)addr, SR_PC(site));
+  AnnotateIgnoreReadsBegin(__FILE__, __LINE__);
 }
 
 /* A method's frame (lib/sp_access.h): TSan keeps a stack per fiber, so a
