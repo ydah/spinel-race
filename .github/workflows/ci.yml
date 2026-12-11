@@ -29,8 +29,6 @@ jobs:
         continue-on-error: true
       - name: Test
         run: make test CC=clang
-        env:
-          SPINEL_RACE_TSAN_TEXT: 1
 
   spinel-master:
     # The hooks are not upstream yet, so this fails at check-hooks until
