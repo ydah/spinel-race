@@ -15,6 +15,7 @@
      made with the ignore lifted for one call.
    - Ruby accesses carry a site number as their PC. The report callback maps
      the numbers back to Ruby files and lines. */
+#define _GNU_SOURCE   /* dladdr, Dl_info on Linux */
 #include <fcntl.h>
 #include <pthread.h>
 #include <stdint.h>
