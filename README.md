@@ -108,8 +108,9 @@ that make the check-then-act build twice):
 
 False positives (T5, `tools/false_positives.sh`, the 539 tests in
 test/race/existing.txt, at the pin on matz/spinel 08c8b1274): 523 ran
-(16 use no Thread, so there is nothing to check), 19 reported on Linux
-CI, 18 on macOS (a polling race shows up only in some runs).
+(16 use no Thread, so there is nothing to check), 18 reported on macOS
+and 18 on Linux CI (run 49019908981); which polling races show up
+varies from run to run.
 All 19 are true races in the tests: a flag polled with no sync
 (`until stop`, `Thread.pass until $go`, `break if $stop`), or two threads
 ordered by `sleep` alone (docs/spinel-workarounds.md W4). One test prints
@@ -124,7 +125,7 @@ The earlier false positives and what fixed them: per-element Array access
 `abort_on_exception` and `#raise` delivery, data through a pipe,
 finalizers run by two threads one after the other (PR7).
 
-Overhead (T6, `tools/overhead.sh`, median of 3, wall seconds / peak MB;
+Overhead (T6, `tools/overhead.sh`, at the earlier pin `7d05e0575`, median of 3, wall seconds / peak MB;
 `all` is the detector with the shared bit off):
 
 | Program | plain | `--instrument=access` | detector | all |
