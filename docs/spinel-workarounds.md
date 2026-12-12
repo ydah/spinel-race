@@ -49,19 +49,23 @@ checkout.
 - Symptom: reports inside `memcpy` of a fiber switch and in TLS set-up of
   the runtime. Reproducer: `make test` on Linux with
   `__tsan_default_suppressions` in `src/race.c` returning "".
-- What this repo did: `__tsan_default_suppressions` suppressed
+- What this repo does: `__tsan_default_suppressions` suppresses
   `race:sp_`, `race:memcpy`, `race:memmove`, `race:memset`,
   `race:__tsan_tls_initialization` (`src/race.c`).
-- What should change in Spinel: nothing now. Before: the fiber switch copies (`lib/sp_fiber.c`)
+- What should change in Spinel: the fiber switch copies (`lib/sp_fiber.c`)
   and worker TLS set-up happen under the scheduler's lock but TSan sees no
   order for them; annotating them (`__tsan_acquire`/`__tsan_release`
   behind `SP_EVENT_HOOKS`) would remove the need.
-- Status: not needed any more; workaround removed in ebe0b53. Since 1c54c33
-  and 73fce00 a Ruby thread runs with `__tsan_ignore_thread_begin` on and
-  only the program's access calls turn it off, so TSan no longer sees the
-  runtime's libc accesses. Checked at `09f2bb05a` on Linux (aarch64
-  container, clang): `make test` with no suppressions, 11 passed.
-  Not a change in Spinel.
+- Status: open. Since 1c54c33 and 73fce00 the runtime runs with
+  `__tsan_ignore_thread_begin` on, and `make test` passes on Linux with no
+  suppressions, but TSan turns checking back on inside a signal handler, and
+  the stack overflow handler leaves by a longjmp. Checked at `09f2bb05a` on
+  Linux (aarch64 container): without the suppressions
+  `test/thread_stack_overflow_rescued.rb` of Spinel reports races in
+  `sigemptyset` (`sp_fiber_fault_handler`) and `memcpy`
+  (`sp_fiber_restore_roots`) and exits 66; on Linux CI (x86_64) printing
+  them ran past the 60 s limit (run 48932140240). The removal (ebe0b53) was
+  reverted in a2f753f.
 
 ## W3. Linux: a runtime lock taken on one fiber is released on another
 
