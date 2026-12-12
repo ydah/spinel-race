@@ -51,7 +51,7 @@ proposed upstream pull request, each on top of the one before:
 | PR2b | `sched-clock` | S4, T7 | virtual clock under a policy; `choose_threads` (thread ids for a priority policy); trap hooks |
 | PR5 | `shared-bit` | H4 | `shared` bit in `sp_gc_hdr`; only shared objects are checked |
 | PR6 | `race-driver` | U1 | `spinel --race`, `spin test --race --schedules=N`, `docs/race.md`, `make race-test` |
-| PR7 | `sync-hooks` | T5 | hooks for `#raise`/`#kill`/`abort_on_exception` delivery, pipe and socket data, a fault handler that raises; sharing reads only the program's globals |
+| PR7 | `sync-hooks` | T5 | hooks for `#raise`/`#kill`/`abort_on_exception` delivery, pipe and socket data, a fault handler that raises, finalizer runs; sharing reads only the program's globals |
 
 Where this repo goes around a Spinel problem instead of fixing it there:
 [docs/spinel-workarounds.md](docs/spinel-workarounds.md).
@@ -71,7 +71,7 @@ Where this repo goes around a Spinel problem instead of fixing it there:
 | S4 virtual clock | done | PR2b: `sleep` and timed waits run on a virtual clock under a policy |
 | U1 `spinel --race` | done | PR6: `spinel --race`, `spin test --race --schedules=N` |
 | T1-T4 bridge, reports | done | `src/race.c` |
-| T5 no false positives on Spinel's thread tests | done | 0 false of 517 on macOS; 19 true races (below) |
+| T5 no false positives on Spinel's thread tests | done | 0 false of 523 on macOS and on Linux; 19 true races (below) |
 | T6 overhead | done | below, `tools/overhead.sh` |
 | T7 PCT policy | done | `pct:SEED[:DEPTH[:STEPS]]` with per-thread priorities (`choose_threads`) |
 | Ractor | n/a | Spinel has no Ractor |
@@ -106,17 +106,23 @@ that make the check-then-act build twice):
 | `pct:SEED:3:16` | 184 | 3 |
 | `pct:SEED:2:16` | 121 | 2 |
 
-False positives (T5, `tools/false_positives.sh`, the 533 tests in
-test/race/existing.txt): 517 ran (16 need args or stdin), 19 reported.
+False positives (T5, `tools/false_positives.sh`, the 539 tests in
+test/race/existing.txt, at the pin on matz/spinel 08c8b1274): 523 ran
+(16 use no Thread, so there is nothing to check), 19 reported on Linux
+CI, 18 on macOS (a polling race shows up only in some runs).
 All 19 are true races in the tests: a flag polled with no sync
 (`until stop`, `Thread.pass until $go`, `break if $stop`), or two threads
 ordered by `sleep` alone (docs/spinel-workarounds.md W4). One test prints
 other output: backtrace_locations_raise_frame expects a release build's
 backtrace, and `--race` builds with `-g` (as `spinel -g` does).
+trap_single_worker_running_main and trap_single_worker_sibling_pass
+expect a raise out of a trap proc within 2 s; a slower build misses it
+sometimes (`spinel -g` of matz/spinel too: 1 in 10 under load).
 
 The earlier false positives and what fixed them: per-element Array access
 (PR4b), alloc hooks on slot reuse (PR4b), `Signal.trap` procs (PR4b),
-`abort_on_exception` and `#raise` delivery, data through a pipe (PR7).
+`abort_on_exception` and `#raise` delivery, data through a pipe,
+finalizers run by two threads one after the other (PR7).
 
 Overhead (T6, `tools/overhead.sh`, median of 3, wall seconds / peak MB;
 `all` is the detector with the shared bit off):

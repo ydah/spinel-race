@@ -5,8 +5,8 @@ fix. Add an entry here whenever a new one is added, and remove the
 workaround when the entry is fixed upstream.
 
 Commits: `08c8b1274` is the matz/spinel master (PR #14755) merged into
-every fork branch; `09f2bb05a` is the fork's `sync-hooks`, the tip of the
-stack (the pin in `SPINEL_COMMIT`). Before that the branches started from
+every fork branch; `09f2bb05a` is the fork's `sync-hooks` after that
+merge, and `891b9d502` is its tip now (the pin in `SPINEL_COMMIT`). Before that the branches started from
 `c37cf0644` and the pin was `7d05e0575`; `9c5bbbc5e` is a later matz/spinel
 checkout.
 
@@ -37,7 +37,7 @@ checkout.
   `emit_or_take_back` -> `emit_op_hash_aref` -> ... -> `emit_object_call`
   (`src/codegen_call_*.c`).
 - Status: fixed upstream in 574782ae8c (PR #14689); workaround removed in
-  de5b4df (the sample is the Hash form again; the pin `09f2bb05a` has the
+  de5b4df (the sample is the Hash form again; the pin has the
   fix).
 
 ## W2. Linux: the runtime's libc accesses reported as races
@@ -183,4 +183,4 @@ branches (one per planned pull request), not worked around here:
 | `sleep` and timed waits on the real clock under a policy; a policy could not tell threads apart (PCT priorities) | `sched-clock` |
 | every object checked, even ones no other thread can reach | `shared-bit` |
 | no `spinel --race` / `spin test --race` | `race-driver` |
-| no hook for `#raise`/`#kill`/`abort_on_exception` delivery, for data through pipes and sockets, or for a fault handler that leaves by a raise; sharing walked the roots of running threads | `sync-hooks` |
+| no hook for `#raise`/`#kill`/`abort_on_exception` delivery, for data through pipes and sockets, or for a fault handler that leaves by a raise; sharing walked the roots of running threads; finalizer runs not ordered by the hooks | `sync-hooks` |
