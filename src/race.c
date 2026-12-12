@@ -290,8 +290,12 @@ static void *sr_file_addr(int fd) {
   return &sr_files[(k ^ (k >> 29)) % SR_NFILES];
 }
 /* TSan clears the ignore when it calls a signal handler and sets it back
-   when the handler returns. A stack overflow handler raises instead. */
-SR_API void sp_hook_signal_escape(void) { if (cur) cur->ignoring = 0; else os_ignoring = 0; }
+   when the handler returns. A stack overflow handler raises instead, so
+   the ignore is set again here, before the runtime code the raise runs. */
+SR_API void sp_hook_signal_escape(void) {
+  if (cur) cur->ignoring = 0; else os_ignoring = 0;
+  sr_ignore_sync();
+}
 SR_API void sp_hook_io_pair(int a, int b) {
   void *p = sr_file_addr(a);
   struct stat st;

@@ -65,7 +65,8 @@ checkout.
   `sigemptyset` (`sp_fiber_fault_handler`) and `memcpy`
   (`sp_fiber_restore_roots`) and exits 66; on Linux CI (x86_64) printing
   them ran past the 60 s limit (run 48932140240). The removal (ebe0b53) was
-  reverted in a2f753f.
+  reverted in a2f753f. The `memcpy` one came from the ignore TSan drops for
+  the handler; `sp_hook_signal_escape` now sets it again.
 
 ## W3. Linux: a runtime lock taken on one fiber is released on another
 
