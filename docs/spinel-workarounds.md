@@ -4,10 +4,11 @@ Each place where this repo goes around a problem that Spinel itself should
 fix. Add an entry here whenever a new one is added, and remove the
 workaround when the entry is fixed upstream.
 
-Commits: `c37cf0644` is the matz/spinel master these branches start from;
-`7d05e0575` is the fork's `sync-hooks`, the tip of the stack (the pin in
-`SPINEL_COMMIT`);
-`9c5bbbc5e` is a later matz/spinel checkout.
+Commits: `08c8b1274` is the matz/spinel master (PR #14755) merged into
+every fork branch; `09f2bb05a` is the fork's `sync-hooks`, the tip of the
+stack (the pin in `SPINEL_COMMIT`). Before that the branches started from
+`c37cf0644` and the pin was `7d05e0575`; `9c5bbbc5e` is a later matz/spinel
+checkout.
 
 ## W1. Compiler SIGSEGV on `@x ||= { ... }` read through `[]` in a thread block
 
@@ -30,15 +31,14 @@ Commits: `c37cf0644` is the matz/spinel master these branches start from;
   spinel -c v2.rb -o v2.c; echo $?    # 139
   ```
 
-- What this repo does: `test/race/cache_or_assign.rb` uses a String
+- What this repo did: `test/race/cache_or_assign.rb` used a String
   (`@mode ||= "fast"`) instead of a Hash read with `[]`.
 - What should change in Spinel: the crash is in codegen; the backtrace runs
   `emit_or_take_back` -> `emit_op_hash_aref` -> ... -> `emit_object_call`
   (`src/codegen_call_*.c`).
-- Status: fixed upstream in 574782ae8c (PR #14689); the program above now
-  prints "fast". test/race/cache_or_assign.rb can go back to the Hash form
-  (`@settings ||= { ... }` read with `[]`) once the pin includes that
-  commit (the fork branches start from `c37cf0644`, before it).
+- Status: fixed upstream in 574782ae8c (PR #14689); workaround removed in
+  de5b4df (the sample is the Hash form again; the pin `09f2bb05a` has the
+  fix).
 
 ## W2. Linux: the runtime's libc accesses reported as races
 
@@ -49,18 +49,26 @@ Commits: `c37cf0644` is the matz/spinel master these branches start from;
 - Symptom: reports inside `memcpy` of a fiber switch and in TLS set-up of
   the runtime. Reproducer: `make test` on Linux with
   `__tsan_default_suppressions` in `src/race.c` returning "".
-- What this repo does: `__tsan_default_suppressions` suppresses
+- What this repo did: `__tsan_default_suppressions` suppressed
   `race:sp_`, `race:memcpy`, `race:memmove`, `race:memset`,
   `race:__tsan_tls_initialization` (`src/race.c`).
-- What should change in Spinel: the fiber switch copies (`lib/sp_fiber.c`)
+- What should change in Spinel: nothing now. Before: the fiber switch copies (`lib/sp_fiber.c`)
   and worker TLS set-up happen under the scheduler's lock but TSan sees no
   order for them; annotating them (`__tsan_acquire`/`__tsan_release`
   behind `SP_EVENT_HOOKS`) would remove the need.
-- Status: open.
+- Status: not needed any more; workaround removed in ebe0b53. Since 1c54c33
+  and 73fce00 a Ruby thread runs with `__tsan_ignore_thread_begin` on and
+  only the program's access calls turn it off, so TSan no longer sees the
+  runtime's libc accesses. Checked at `09f2bb05a` on Linux (aarch64
+  container, clang): `make test` with no suppressions, 11 passed.
+  Not a change in Spinel.
 
 ## W3. Linux: a runtime lock taken on one fiber is released on another
 
-- Seen at: `c37cf0644`, Linux CI only (run 48569302518); same note as W2.
+- Seen at: `c37cf0644`, Linux CI only (run 48569302518); checked again at
+  `09f2bb05a` on Linux (aarch64 container): with `report_mutex_bugs=1`,
+  4 of 11 race tests fail (elements_ok, join_ok, mutex_ok,
+  queue_handoff). Not seen on macOS.
 - Symptom: TSan reports "unlock of an unlocked mutex" / mutex misuse: a
   runtime lock taken while one Ruby thread's fiber runs is released after a
   switch, on another fiber. Reproducer: `make test` on Linux without
@@ -73,7 +81,7 @@ Commits: `c37cf0644` is the matz/spinel master these branches start from;
 
 ## W4. Races in Spinel's own threaded tests
 
-- Seen at: `c37cf0644`; checked on `7d05e0575`.
+- Seen at: `c37cf0644`; checked on `7d05e0575` and `09f2bb05a`.
 - Symptom: 19 tests poll a flag written by another thread with no
   synchronization (`until stop`, `Thread.pass until $go`,
   `break if $stop`), or order two threads by `sleep` alone. They pass, but
@@ -105,7 +113,7 @@ Commits: `c37cf0644` is the matz/spinel master these branches start from;
 
 ## W5. TSan takes SIGSEGV before Spinel's stack overflow handler
 
-- Seen at: `7d05e0575` (macOS arm64).
+- Seen at: `7d05e0575`, `09f2bb05a` (macOS arm64).
 - Symptom: under the detector a stack overflow kills the program
   ("ThreadSanitizer: stack-overflow ... ABORTING", exit 66) where Spinel
   raises SystemStackError. Spinel installs its SIGSEGV/SIGBUS handler only
@@ -125,7 +133,7 @@ Commits: `c37cf0644` is the matz/spinel master these branches start from;
 
 ## W6. A fork child restarts the scheduler's threads
 
-- Seen at: `7d05e0575` (macOS arm64).
+- Seen at: `7d05e0575`, `09f2bb05a` (macOS arm64).
 - Symptom: TSan stops a forked child that starts threads: "starting new
   threads after multi-threaded fork is not supported. Dying". Spinel's
   child of `fork` starts its workers and monitor again.
@@ -138,6 +146,26 @@ Commits: `c37cf0644` is the matz/spinel master these branches start from;
 - What this repo does: `die_after_fork=0` in `__tsan_default_options`.
 - What should change in Spinel: nothing; recorded because the option hides
   TSan's warning.
+- Status: open.
+
+## W7. Linux: a longjmp across Fiber stacks loses TSan's jump buffer
+
+- Seen at: `7d05e0575`, `09f2bb05a` (Linux only; CI run 48785262801 and
+  the aarch64 container).
+- Symptom: Fiber tests and stack overflow tests die with "ThreadSanitizer:
+  can't find longjmp buf" or SIGSEGV, or report "signal-unsafe call inside
+  of a signal" after the overflow handler longjmps. TSan's interceptor
+  keeps one jump buffer list per OS thread; Spinel's `raise` longjmps
+  between Fiber stacks, which TSan does not know about. Reproducer: build
+  `src/race.c` without the `#ifdef __linux__` longjmp overrides and run
+  `test/fiber_new_block_arg.rb` of Spinel with `bin/spinel-race`.
+- What this repo does: on Linux `src/race.c` defines `longjmp`,
+  `siglongjmp` and `_longjmp` itself and calls libc's through
+  `dlsym(RTLD_NEXT)`, so the TSan interceptor does not run; plus
+  `report_signal_unsafe=0` in `__tsan_default_options`.
+- What should change in Spinel: a hook on each Fiber stack switch and on a
+  raise that jumps would let the bridge tell TSan (`__tsan_switch_to_fiber`
+  is already called at the switch; the jump has no hook).
 - Status: open.
 
 ## Fixed on fork branches

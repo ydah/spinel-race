@@ -35,6 +35,8 @@ test/builtin_singleton_class_unused.rb
 test/builtin_singleton_unused.rb
 test/builtin_unknown_keyword_literal.rb
 test/byref_param_captured_by_lifted_block.rb
+test/captured_block_param_iterators.rb
+test/captured_block_param_poly_map.rb
 test/class_include_user_return.rb
 test/class_named_like_native_class.rb
 test/class_new_rest_block_gc_root.rb
@@ -59,6 +61,7 @@ test/const_get_literal_builtin_class.rb
 test/const_get_runtime_builtin_name.rb
 test/const_path_builtin_scope_builtin_leaf.rb
 test/dns_lookup_leaves_world.rb
+test/each_with_index_poly_index_captured.rb
 test/ensure_keeps_string_raise_cause.rb
 test/ensure_keeps_string_raise_message.rb
 test/ensure_region_nil_proc_answer.rb
@@ -148,6 +151,7 @@ test/io_nonblock_toggle_beside_write_nonblock.rb
 test/io_puts_pipe_parks.rb
 test/io_puts_threads_one_write.rb
 test/io_reopen_onto_pipe_past_its_buffer.rb
+test/io_reopen_while_accepting.rb
 test/io_select_set_parks_thread.rb
 test/io_select_user_to_io.rb
 test/io_stderr_dup_pipe_later_nonblock.rb
@@ -300,6 +304,7 @@ test/return_yield_site_block_type.rb
 test/safe_nav_thread_attr_class_arm.rb
 test/sched_busy_threads_all_start.rb
 test/sched_busy_worker_still_takes_turns.rb
+test/sched_fiber_gc_edges.rb
 test/sched_main_wake_targeted.rb
 test/sched_stats_on_exit.rb
 test/sched_waitq_ev_edge.rb
@@ -401,6 +406,7 @@ test/thread_anon_class_display_text.rb
 test/thread_basic.rb
 test/thread_block_param_array_index.rb
 test/thread_block_params_typed.rb
+test/thread_block_tail_or_assign_hash_aref.rb
 test/thread_block_write_kinds.rb
 test/thread_body_block_param_condition.rb
 test/thread_body_local_cell.rb
