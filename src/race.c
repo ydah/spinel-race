@@ -437,6 +437,13 @@ SR_API int __tsan_on_finalize(int failed) {
     fprintf(stderr, "spinel-race: %d reports inside the runtime left out\n", sr_hidden);
   return sr_shown > 0;
 }
+#ifdef __linux__
+/* On Linux TSan looks __tsan_on_finalize up with dlsym, which sees only the
+   dynamic symbol table, and the program does not export it: the exit status
+   counted the reports left out too. TSan's C++ hook is weak; this one wins. */
+SR_API _Bool sr_on_finalize(_Bool failed) __asm__("_ZN6__tsan10OnFinalizeEb");
+SR_API _Bool sr_on_finalize(_Bool failed) { return __tsan_on_finalize(failed) != 0; }
+#endif
 
 /* ---- SPINEL_SCHED=pct:SEED[:DEPTH[:STEPS]] ----
    PCT, a probabilistic priority schedule (Burckhardt et al., ASPLOS 2010).

@@ -82,7 +82,10 @@ checkout.
 - What should change in Spinel: the lock hand-off across a switch in
   `lib/sp_sched.c` (the switch path keeps the run-queue lock across
   `sp_fiber_switch`).
-- Status: open.
+- Status: open. Since the bridge defines `__tsan::OnFinalize` on Linux
+  (quality log Q2), these reports are left out like other runtime ones
+  and no longer fail a run: `make test` passes on Linux with
+  `report_mutex_bugs=1`. The option stays, so TSan does not do the work.
 
 ## W4. Races in Spinel's own threaded tests
 
@@ -172,6 +175,24 @@ checkout.
   raise that jumps would let the bridge tell TSan (`__tsan_switch_to_fiber`
   is already called at the switch; the jump has no hook).
 - Status: open.
+
+## W8. One worker: a raise out of a trap proc reaches main late
+
+- Seen at: `08c8b1274` (matz/spinel master), macOS arm64, with
+  `spinel -g`; not with the default flags.
+- Symptom: with `SPINEL_WORKERS=1`, a `Signal.trap` proc that raises runs
+  at once, but its raise reaches main's running loop 0.5 to 6 s later.
+  CRuby delivers it at once. Spinel's
+  trap_single_worker_running_main.rb and
+  trap_single_worker_sibling_pass.rb check "< 2 s" and fail in some runs
+  of a `-g` build, so they differ in T5 too (`--race` builds with `-g`).
+  Reproducer: quality-log Q3 (`trap_raise.rb`).
+- What this repo does: nothing in code. README's T5 notes list the two
+  tests as expected to differ.
+- What should change in Spinel: when the trap thread runs the proc,
+  main should take the raise at its next poll (a36de68022,
+  `lib/sp_sched.c`, `lib/sp_cold.c`).
+- Status: open; sent to the coordinator, not reported upstream.
 
 ## Fixed on fork branches
 
