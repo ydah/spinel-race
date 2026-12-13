@@ -40,8 +40,6 @@ void __tsan_switch_to_fiber(void *fiber, unsigned flags);
 void __tsan_set_fiber_name(void *fiber, const char *name);
 void __tsan_read8_pc(void *addr, void *pc);
 void __tsan_write8_pc(void *addr, void *pc);
-void __tsan_func_entry(void *pc);
-void __tsan_func_exit(void);
 void AnnotateIgnoreSyncBegin(const char *file, int line);
 void AnnotateIgnoreSyncEnd(const char *file, int line);
 /* reads and writes; unlike AnnotateIgnoreReads*, no trace events */
@@ -135,8 +133,6 @@ static void sr_main_sees_traps(void) {
   if (g != sr_trap_seen) { sr_trap_seen = g; sr_acquire(&sr_trap); }
 }
 
-/* TSan's own report text goes to /dev/null: the report callback prints the
-   Ruby one. SPINEL_RACE_TSAN_TEXT=1 keeps TSan's text too. */
 /* At exit the main thread ends the ignore of the context it is in, which
    TSan checks next (its exit handler was registered before this one). */
 static void sr_exit(void) {
@@ -163,6 +159,8 @@ __attribute__((constructor)) static void sr_init(void) {
      it, one word at a time, so on Linux the heap starts above the
      program's static data (globals) and the walk stays short. */
   __tsan_java_init(sr_heap_lo, ((uintptr_t)1 << 47) - sr_heap_lo);
+  /* TSan's own report text goes to /dev/null: the report callback prints
+     the Ruby one. SPINEL_RACE_TSAN_TEXT=1 keeps TSan's text too. */
   const char *keep = getenv("SPINEL_RACE_TSAN_TEXT");
   if (!keep || !*keep || *keep == '0') {
     int fd = open("/dev/null", O_WRONLY);
@@ -375,8 +373,6 @@ static const char *sr_thread_name(void *rep, int tid) {
   return "a thread";
 }
 
-/* TSan's report, in Ruby terms: where each of the two accesses is and which
-   thread made it. TSan's own text follows, unless TSAN_OPTIONS hides it. */
 /* Reports printed, and reports left out: one whose accesses are both
    outside the program's instrumented code (the runtime's own, which TSan
    sees through its libc interceptors on some platforms), or one that is not
