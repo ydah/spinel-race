@@ -170,29 +170,6 @@ __attribute__((constructor)) static void sr_init(void) {
   }
 }
 
-/* TSan's flags that differ from its defaults. abort_on_error is on by
-   default on macOS, which would hide the exit status. Mutex checks are off:
-   a runtime lock taken on one Ruby thread's fiber is released on another's.
-   SIGSEGV and SIGBUS are the runtime's: its handler turns a stack overflow
-   into SystemStackError, and installs itself only where no handler is.
-   A child of fork starts its scheduler's threads again (die_after_fork).
-   On Linux TSan does not see the overflow handler leave by a longjmp, and
-   counts what runs after it as inside a signal (report_signal_unsafe).
-   ignore_interceptors_accesses and ignore_noninstrumented_modules stay at
-   the platform's default: on Linux either one also hides the program's own
-   accesses (an interceptor's ignore begun on one fiber ends on another).
-   The runtime's libc accesses that TSan sees there are left out by the
-   report callback. The exit status is __tsan_on_finalize's. The environment's
-   TSAN_OPTIONS still overrides these. Not weak: the Linux runtime's own
-   default is weak, and of two weak definitions the linker may keep that one. */
-/* Races TSan sees inside the runtime (through its libc interceptors on
-   Linux: memcpy in a fiber switch, TLS set-up) are not the program's. A
-   suppressed report does not count toward the exit status. A frame of the
-   program's own accesses has no name, so none of these match it. */
-SR_API const char *__tsan_default_suppressions(void) {
-  return "race:sp_\nrace:memcpy\nrace:memmove\nrace:memset\nrace:__tsan_tls_initialization\n";
-}
-
 #ifdef __linux__
 /* TSan's longjmp looks the jump buffer up in a list it keeps per context
    and drops on each setjmp the buffers of deeper frames, by stack address.
@@ -212,6 +189,21 @@ SR_API __attribute__((noreturn)) void siglongjmp(void *env, int val) { sr_jump("
 SR_API __attribute__((noreturn)) void _longjmp(void *env, int val) { sr_jump("_longjmp", &sr__longjmp_fn, env, val); }
 #endif
 
+/* TSan's flags that differ from its defaults. abort_on_error is on by
+   default on macOS, which would hide the exit status. Mutex checks are off:
+   a runtime lock taken on one Ruby thread's fiber is released on another's.
+   SIGSEGV and SIGBUS are the runtime's: its handler turns a stack overflow
+   into SystemStackError, and installs itself only where no handler is.
+   A child of fork starts its scheduler's threads again (die_after_fork).
+   On Linux TSan does not see the overflow handler leave by a longjmp, and
+   counts what runs after it as inside a signal (report_signal_unsafe).
+   ignore_interceptors_accesses and ignore_noninstrumented_modules stay at
+   the platform's default: on Linux either one also hides the program's own
+   accesses (an interceptor's ignore begun on one fiber ends on another).
+   The runtime's libc accesses that TSan sees there are left out by the
+   report callback. The exit status is __tsan_on_finalize's. The environment's
+   TSAN_OPTIONS still overrides these. Not weak: the Linux runtime's own
+   default is weak, and of two weak definitions the linker may keep that one. */
 SR_API const char *__tsan_default_options(void) {
   return "abort_on_error=0:history_size=4:report_mutex_bugs=0:handle_segv=0:handle_sigbus=0:die_after_fork=0:report_signal_unsafe=0";
 }

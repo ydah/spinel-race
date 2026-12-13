@@ -70,3 +70,68 @@ result.
   11% (33/300 for `:2:16`).
 - Result: rejected. PCT does what it promises. Random is simply better at
   a shallow bug like this one.
+
+## Q5. The Linux suppressions are no longer needed
+
+- Hypothesis: since the runtime runs with accesses ignored (and the ignore
+  is set again after the overflow handler), the `race:sp_` / `mem*` / TLS
+  suppressions hide nothing that the report callback does not leave out.
+- Checked: Linux CI T5 with only `race:sp_fiber_fault_handler` (run
+  49095931383), and then with no suppressions on top of Q2 (run
+  49100542121). Both matched the run with the full list: 523 run, 18
+  reported, 1 output differs. In the aarch64 container, `make test` passes
+  11/11, and the overflow tests print their expected output with exit
+  0 and 1.
+- Result: the suppressions are removed (this PR, stacked on Q2's).
+
+## Q6. Socket data gives no order
+
+- Hypothesis: `sp_hook_io_write/read` sit only at `write(2)` and `read(2)`,
+  so data through a socket, which goes by `send(2)` and `recv(2)`, orders
+  nothing.
+- Checked: a value set before `a.write("x")` (or `a.send`) and read after
+  `b.read(1)` (or `b.recv`) on a `UNIXSocket.pair` was reported as a race,
+  exit 66. The `IO.pipe` form was not. A print-only hook file showed
+  `pair` but no read or write for the socket.
+- Result: fixed in ydah/spinel#16 (base `sync-hooks`). New test
+  `test/race/socket_handoff.rb` fails without the change.
+
+## Q7. Index `||=` on a filled slot is recorded as a write (review of #5)
+
+- Hypothesis (from review): the first version of ydah/spinel#5 recorded
+  `memo[0] ||= 2` as a write even when the slot was already set.
+- Checked: with `memo[0] = 1` set first, two threads running
+  `memo[0] ||= 2` exited 66 (write/write).
+- Result: fixed in ydah/spinel#5, second commit. `||=` and `&&=` are a read,
+  and a write in the branch that stores. Their expression form had no
+  accesses at all and now has both. The test counts no write for a
+  filled slot.
+
+## Q8. A container in a global or class variable is not instrumented
+
+- Hypothesis: `$tbl[0] = $tbl[0] + 1` from two threads is not reported:
+  `acc_plain_recv` takes only a local, an instance variable or a constant.
+- Checked: exit 0 and no report under spinel-race. The same program with a
+  local reports. `@@seen[k] = v` behaves the same.
+- Result: fixed in ydah/spinel#17 (base `access-coverage`). New test
+  `test/instrument_access/var_recv.rb` fails without the change.
+
+## Q9. PCT's default STEPS is too large for small programs
+
+- Hypothesis: the default of 64 change-point steps is well above the 13
+  to 16 decisions of bench/check_then_act.rb, so most change points never
+  fire.
+- Checked (300 seeds each): `pct:SEED` (3:64) found the race in 26 seeds,
+  `:3:16` in 60, `:3:8` in 76. With depth 2: `:2:16` 33, `:2:8` 56, `:2:4` 41.
+- Result: confirmed for this program. The default is not changed: the right
+  STEPS depends on the program, and the doc already says to set it to about
+  the number of switch points. A cheap help, left open: print the number of
+  decisions a run made, so STEPS can be set from it.
+
+## Open
+
+- `c[k] += 1` on a receiver whose type is known only at run time (TY_POLY)
+  is still not instrumented. `sp_acc_poly` comes from `shared-bit`, so the
+  fix belongs there after ydah/spinel#5 is merged up.
+- W8 (a trap proc's raise reaches main late with one worker): a Spinel
+  bug, sent to the coordinator.
