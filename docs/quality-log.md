@@ -70,3 +70,16 @@ result.
   11% (33/300 for `:2:16`).
 - Result: rejected. PCT does what it promises. Random is simply better at
   a shallow bug like this one.
+
+## Q5. The Linux suppressions are no longer needed
+
+- Hypothesis: since the runtime runs with accesses ignored (and the ignore
+  is set again after the overflow handler), the `race:sp_` / `mem*` / TLS
+  suppressions hide nothing that the report callback does not leave out.
+- Checked: Linux CI T5 with only `race:sp_fiber_fault_handler` (run
+  49095931383), and then with no suppressions on top of Q2 (run
+  49100542121). Both matched the run with the full list: 523 run, 18
+  reported, 1 output differs. In the aarch64 container, `make test` passes
+  11/11, and the overflow tests print their expected output with exit
+  0 and 1.
+- Result: the suppressions are removed (this PR, stacked on Q2's).

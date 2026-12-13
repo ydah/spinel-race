@@ -49,7 +49,7 @@ checkout.
 - Symptom: reports inside `memcpy` of a fiber switch and in TLS set-up of
   the runtime. Reproducer: `make test` on Linux with
   `__tsan_default_suppressions` in `src/race.c` returning "".
-- What this repo does: `__tsan_default_suppressions` suppresses
+- What this repo did: `__tsan_default_suppressions` suppressed
   `race:sp_`, `race:memcpy`, `race:memmove`, `race:memset`,
   `race:__tsan_tls_initialization` (`src/race.c`).
 - What should change in Spinel: the fiber switch copies (`lib/sp_fiber.c`)
@@ -67,6 +67,11 @@ checkout.
   them ran past the 60 s limit (run 48932140240). The removal (ebe0b53) was
   reverted in a2f753f. The `memcpy` one came from the ignore TSan drops for
   the handler; `sp_hook_signal_escape` now sets it again.
+  Not needed any more: workaround removed in the drop-suppressions change
+  (quality log Q5). The `sigemptyset` report is left out by the report
+  callback, and since Q2 a report left out no longer fails the run on Linux.
+  Linux CI T5 with no suppressions (run 49100542121) matches the run with
+  them: 523 run, 18 reported (W4), 1 output differs (`-g`).
 
 ## W3. Linux: a runtime lock taken on one fiber is released on another
 
