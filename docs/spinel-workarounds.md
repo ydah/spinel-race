@@ -194,10 +194,13 @@ checkout.
   Reproducer: quality-log Q3 (`trap_raise.rb`).
 - What this repo does: nothing in code. README's T5 notes list the two
   tests as expected to differ.
-- What should change in Spinel: when the trap thread runs the proc,
-  main should take the raise at its next poll (a36de68022,
-  `lib/sp_sched.c`, `lib/sp_cold.c`).
-- Status: open; sent to the coordinator, not reported upstream.
+- Cause: in a `-g` build every rescue formats its backtrace, starting
+  `atos` or `addr2line` through `popen`; the delay is that format, not
+  the signal delivery or the poll.
+- What should change in Spinel: format the backtrace when it is read.
+  Proposed fix: https://github.com/matz/spinel/pull/15356 (fork:
+  https://github.com/ydah/spinel/pull/21).
+- Status: fix proposed upstream (matz/spinel#15356), not merged.
 
 ## Fixed on fork branches
 
