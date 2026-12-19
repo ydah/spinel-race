@@ -11,7 +11,7 @@ jobs:
   pinned:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - name: Allow TSan's memory layout
         run: sudo sysctl vm.mmap_rnd_bits=28
       - name: Restore the Spinel build
@@ -37,7 +37,7 @@ jobs:
     runs-on: ubuntu-latest
     continue-on-error: true
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - name: Allow TSan's memory layout
         run: sudo sysctl vm.mmap_rnd_bits=28
       - name: Build against matz/spinel master
@@ -49,7 +49,7 @@ jobs:
     if: github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - name: Allow TSan's memory layout
         run: sudo sysctl vm.mmap_rnd_bits=28
       - name: Restore the Spinel build
