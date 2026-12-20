@@ -5,7 +5,8 @@
    The file starts with a 64-byte header line:
      spinel-trace 1 SITES_FINGERPRINT NSITES
    then 24-byte records: addr u64, site u32, tid u32, kind u8, 7 bytes pad.
-   FILE.threads names the threads: "ID NAME" per line.
+   FILE.threads names the threads: "ID NAME" per line; FILE.sites holds
+   the site table, one "file:line" per line, the site number its line - 1.
    SPINEL_RACE_TRACE=FILE, default .spinel-race/traces/PROG-PID.trace. */
 #include "../core/sr.h"
 #include <sys/stat.h>
@@ -46,6 +47,11 @@ static void tr_init(void) {
   if (k < 63) head[k] = ' ';
   head[63] = '\n';
   fwrite(head, 1, sizeof head, f);
+  char sp[1100];
+  snprintf(sp, sizeof sp, "%s.sites", path);
+  FILE *s = fopen(sp, "w");
+  for (int i = 0; s && i < n; i++) fprintf(s, "%s\n", sp_acc_sites[i]);
+  if (s) fclose(s);
 }
 static void tr_access(sr_ctx *c, const void *addr, int site, int write) {
   put((uint64_t)(uintptr_t)addr, site, c, write ? TR_WRITE : TR_READ);
