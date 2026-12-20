@@ -18,12 +18,25 @@ SPINEL_ABS = $(abspath $(SPINEL_DIR))
 
 .PHONY: build test check-hooks spinel upgrade_spinel check-spinel-master clean
 
-build: check-hooks build/race.o
+build: check-hooks build/race.o build/sched.o
 	$(MAKE) -C $(SPINEL_DIR) event-hooks-archive
 
-build/race.o: src/race.c
-	@mkdir -p build
-	$(CC) -O1 -g -fPIC -Wall -c src/race.c -o $@
+# The bridge (DESIGN.md §4.3): race.o has the TSan engine, sched.o not.
+COMMON_SRC = $(wildcard src/core/*.c src/report/*.c src/sched/*.c) \
+  src/engine/lockorder.c src/engine/trace.c src/engine/atomicity.c
+RACE_OBJ = $(patsubst src/%.c,build/obj/%.o,src/race.c src/engine/tsan.c $(COMMON_SRC))
+SCHED_OBJ = $(patsubst src/%.c,build/obj/%.o,src/sched.c $(COMMON_SRC))
+HEADERS = $(wildcard src/core/*.h src/sched/*.h)
+
+build/obj/%.o: src/%.c $(HEADERS)
+	@mkdir -p $(dir $@)
+	$(CC) -O1 -g -fPIC -Wall -c $< -o $@
+
+build/race.o: $(RACE_OBJ)
+	ld -r -o $@ $(RACE_OBJ)
+
+build/sched.o: $(SCHED_OBJ)
+	ld -r -o $@ $(SCHED_OBJ)
 
 $(SPINEL_DIR)/spinel:
 	test -d $(SPINEL_DIR) || git clone $(SPINEL_REPO) $(SPINEL_DIR)
@@ -65,4 +78,4 @@ check-spinel-master:
 	$(MAKE) SPINEL_DIR=build/spinel-master test
 
 clean:
-	rm -f build/race.o
+	rm -rf build/race.o build/sched.o build/obj
