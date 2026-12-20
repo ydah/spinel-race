@@ -59,3 +59,15 @@ P2.5 upstream) lets it see the attempt. Of the 13, six are not lock-order
 deadlocks (a lost wake-up, a join under a lock), found by the policies
 only. `atomicity` covers one Mutex; `twostage` (two Mutexes) and
 `bounded_queue` (a Queue) are out of its reach.
+
+## The mutation score
+
+`tools/mutate.sh -s 3` on Spinel's thread tests that call `synchronize`
+with a block: 71 tests (7 left out: they need arguments or input, or
+report as they are), 213 variants with one block run without its Mutex,
+79 caught (37%) within three schedules under the detector. Many of the
+133 missed are equivalent: the test calls `synchronize` from one thread
+only (a test of the compiler's typing of the block, not of threads), so
+nothing races without the lock. Telling them apart needs a run of each
+test that counts the threads touching the block's data; until then the
+score is a lower bound to watch for drops, not a detection rate.

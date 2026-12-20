@@ -753,7 +753,7 @@ def cmd_confirm(argv)
     res = {}
     ["ab", "ba"].each do |o|
       r = run_bin(bin, pargs, ["SPINEL_SCHED=race:#{pair}:#{o}", "SPINEL_RACE_FAIL_ON=none"], timeout, dir, o)
-      reached = r.err.include?("spinel-race: race at ")
+      reached = r.err.include?("spinel-race steer: race at ")
       confirmed ||= reached
       first = o == "ab" ? pair.split(",")[0] : pair.split(",")[1]
       puts "#{first} first: #{reached ? "race reached" : "race not reached"}; #{outcome(r)}"
@@ -821,7 +821,7 @@ def cmd_predict(argv)
       hit = false
       ["ab", "ba"].each do |o|
         r = run_bin(bin, pargs, ["SPINEL_SCHED=race:#{a},#{b}:#{o}", "SPINEL_RACE_FAIL_ON=none"], "30", dir, "c")
-        hit ||= r.err.include?("spinel-race: race at ")
+        hit ||= r.err.include?("spinel-race steer: race at ")
       end
       confirmed += 1 if hit
       line += hit ? ", confirmed" : ", not confirmed"

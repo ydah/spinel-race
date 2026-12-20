@@ -86,7 +86,7 @@ static int race_choose_threads(int n, int kind, const void *const *ids, int nids
         int run_first = run_at_a ? a_first : !a_first;
         sr_ctx *first = run_first ? run : held, *second = run_first ? held : run;
         sr_pending fo = run_first ? run->pending : held_op, so = run_first ? held_op : run->pending;
-        fprintf(stderr, "spinel-race: race at %s and %s on one place: running %s first\n",
+        fprintf(stderr, "spinel-race steer: race at %s and %s on one place: running %s first\n",
                 sr_site(fo.site) ? sr_site(fo.site) : "?", sr_site(so.site) ? sr_site(so.site) : "?",
                 first->name);
         race_report(first, &fo, second, &so);

@@ -208,6 +208,13 @@ and 3x memory on the render benchmark. Under a policy (one worker) the
 bridge without TSan runs a schedule in tens of milliseconds, which is what
 `hunt --mode=fuzz` and the steering policies use.
 
+Benchmark (`tools/bench.sh`, 41 problems in 138 variants, 50 schedules;
+docs/defaults.md): the policies make 90 of the 116 buggy variants fail
+(random, median first seed 2), and with TSan and the other engines 112 of
+116 are found; nothing is reported on the 22 race-free variants. Mutation
+(`tools/mutate.sh`): 79 of 213 variants of Spinel's thread tests with one
+`synchronize` taken out are caught, many of the rest being equivalent.
+
 ## Build
 
 Needs clang with TSan (Apple clang on macOS, clang on Linux) and what Spinel

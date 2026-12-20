@@ -54,7 +54,7 @@ static int claim(sr_ctx *c) {
       for (int j = 0; j < nstep; j++) if (!step[j].t) all = 0;
       if (all) {
         released = 1;
-        fprintf(stderr, "spinel-race: deadlock: every thread of the cycle holds its first Mutex\n");
+        fprintf(stderr, "spinel-race steer: every thread of the cycle holds its first Mutex\n");
       }
       return 1;
     }
