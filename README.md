@@ -7,9 +7,13 @@ A data race detector and a reproducible scheduler for programs compiled by
 $ bin/spinel-race --run test/race/counter.rb
 spinel-race: data race
   write at counter.rb:8 by Thread.new at counter.rb:17
+    in the method defined at counter.rb:7
   previous write at counter.rb:8 by Thread.new at counter.rb:17
+    in the method defined at counter.rb:7
+  locks held: none / none
   hint: two threads run this line with nothing ordering them (an update such as
         +=, ||= or << is a read and a write); hold one Mutex around it
+spinel-race summary: 1 report (1 data race)
 true
 $ echo $?
 66
@@ -32,8 +36,68 @@ $ SPINEL_SCHED=replay:1011... ./account     # the same interleaving, every time
 ```
 
 `SPINEL_SCHED` is Spinel's own (`random:SEED`, `replay:STRING`); this
-library adds `pct:SEED[:DEPTH[:STEPS]]`, a schedule with few, randomly placed
-switches.
+library adds the policies below.
+
+The command line runs many schedules, keeps the failing ones and makes
+them small:
+
+```
+$ bin/spinel-race hunt account.rb --mode=fuzz --schedules=40 --minimize
+spinel-race hunt: 40 schedules of account.rb (random, fuzz, 8 jobs) in 12.4 s
+  29 ok, 11 failed (1 kind)
+  FAIL exit 1: account.rb:in `<main>': overdrawn: -N (RuntimeError)
+       11 schedules; first: .spinel-race/schedules/account-2.sched
+minimizing .spinel-race/schedules/account-2.sched
+spinel-race minimize: 12 switches -> 3 (10 runs), in .spinel-race/schedules/account-2.min.sched
+  after the read at account.rb:9, switched to Thread.new at account.rb:20 [2]
+  ...
+$ bin/spinel-race replay account.rb .spinel-race/schedules/account-2.min.sched
+```
+
+| Command | What it does |
+|---|---|
+| `hunt prog.rb [--schedules=N] [--policy=P] [--jobs=J] [--mode=race\|fuzz] [--minimize]` | N schedules in parallel; failures grouped by kind, each with its first schedule; reports in `.spinel-race/reports/PROG.jsonl`. `race` runs under TSan, `fuzz` without it (the program's own failures, fast) |
+| `replay prog.rb FILE` | the run a schedule file recorded |
+| `minimize prog.rb FILE` | the same failure with fewer switches (delta debugging), and where they are |
+| `show prog.rb FILE [--html=OUT]` | a schedule as one column per thread |
+| `confirm prog.rb --pair=A,B \| --atom=R,W[,O] \| --deadlock=A1>B1,A2>B2` | steers a run into a reported race (both orders), atomicity violation or deadlock |
+| `predict prog.rb [--confirm]` | races another order of the critical sections would make, from one run's trace (WCP) |
+| `explore prog.rb [--bound=K]` | every schedule with at most K preemptions |
+| `coverage prog.rb [--schedules=N]` | the reads-from pairs the schedules make |
+| `report [--format=text\|sarif] IN.jsonl [-o OUT]` | the reports, deduplicated, as text or SARIF |
+
+The command line is Ruby (cli/spinel-race.rb), compiled by Spinel into
+build/spinel-race. `action.yml` is a GitHub Action that hunts and uploads
+the reports to code scanning.
+
+Policies (`SPINEL_SCHED=NAME:ARG`, also `hunt --policy=NAME`):
+
+| Policy | What |
+|---|---|
+| `pct:SEED[:DEPTH[:STEPS]]` | few, randomly placed priority changes (PCT); STEPS defaults to the last run's |
+| `pos:SEED` | random priorities, changed when a thread's pending access conflicts (POS) |
+| `surw:SEED` | each thread weighted by its steps left (SURW) |
+| `rff:SEED[@FILE]` | aims at reads-from pairs: `+ W R` to make, `- W R` to avoid (RFF) |
+| `race:A,B[:ab\|ba]` | holds the thread at A until another reaches B (RaceFuzzer) |
+| `atom:R,W[,O]` | holds a thread between its read R and write W while another writes (AtomFuzzer) |
+| `deadlock:A1>B1,...` | holds each thread after its first lock of a cycle (DeadlockFuzzer) |
+| `replay:@FILE`, `shrink:@FILE` | a recorded schedule (v2 file), strictly or loosely |
+| `explore:@PLAN` | a prefix, then the default choice, logged for `explore` |
+
+Engines (`SPINEL_RACE_ENGINES=tsan,lockorder,atomicity,trace`; TSan is
+always on in a TSan build):
+
+| Engine | Reports |
+|---|---|
+| `tsan` | data races (happens-before) |
+| `lockorder` | potential deadlocks: a cycle of Mutexes taken in opposite orders (Goodlock), not gated, not ordered by fork/join |
+| `atomicity` | a read and a write back in two critical sections of one lock, with another thread's write under that lock |
+| `trace` | a trace of the run for `predict` |
+
+Reports: `SPINEL_RACE_REPORT=text,jsonl:FILE`; `SPINEL_RACE_FAIL_ON=race,deadlock,atomicity,predicted,all,none,unconfirmed`
+(default: confirmed races and deadlocks fail with exit 66);
+`.spinel-race-suppressions` (or `SPINEL_RACE_SUPPRESSIONS`) has lines of
+`KIND SITE[,SITE] REASON`; a line with no reason is an error.
 
 ## Status
 
@@ -64,13 +128,13 @@ Where this repo goes around a Spinel problem instead of fixing it there:
 | R0 decision | done | TSan path chosen; evidence in docs/r0.md |
 | H1 event hooks | done | PR1, PR7 |
 | H2 runtime sync hidden | done | not needed as a hook: the bridge ignores TSan's inferred sync (docs/r0.md) |
-| H3 access instrumentation | done | PR4, PR4b: ivars, globals, class variables, captured locals, Strings, attrs, Array/Hash elements, method frames |
+| H3 access instrumentation | done | PR4, PR4b: ivars, globals, class variables, captured locals, Strings, attrs, Array elements (a Hash is one address), method frames |
 | H4 shared bit | done | PR5: only objects reachable by another thread are checked; `SPINEL_ACC_ALL=1` checks all |
 | R1 writes-receiver flag | done | PR3 |
 | S1-S3 scheduler policies, replay | done | PR2 |
 | S4 virtual clock | done | PR2b: `sleep` and timed waits run on a virtual clock under a policy |
 | U1 `spinel --race` | done | PR6: `spinel --race`, `spin test --race --schedules=N` |
-| T1-T4 bridge, reports | done | `src/race.c` |
+| T1-T4 bridge, reports | done | `src/` (core, engines, policies, reports) |
 | T5 no false positives on Spinel's thread tests | done | 0 false of 523 on macOS and on Linux; 19 true races (below) |
 | T6 overhead | done | below, `tools/overhead.sh` |
 | T7 PCT policy | done | `pct:SEED[:DEPTH[:STEPS]]` with per-thread priorities (`choose_threads`) |
@@ -125,19 +189,24 @@ The earlier false positives and what fixed them: per-element Array access
 `abort_on_exception` and `#raise` delivery, data through a pipe,
 finalizers run by two threads one after the other (PR7).
 
-Overhead (T6, `tools/overhead.sh`, at the earlier pin `7d05e0575`, median of 3, wall seconds / peak MB;
-`all` is the detector with the shared bit off):
+Overhead (T6, `tools/overhead.sh`, at the pin, median of 3, wall seconds / peak MB;
+`bridge` is `--no-tsan`, `all` is the detector with the shared bit off; `empty` starts one thread and does nothing):
 
-| Program | plain | `--instrument=access` | detector | all |
-|---------|-------|-----------------------|----------|-----|
-| bench/check_then_act.rb | 0.00 / 14.9 | 0.00 / 14.9 | 1.88 / 60.9 | 1.40 / 61.2 |
-| bench/mutex_counter.rb | 0.02 / 19.0 | 0.03 / 19.0 | 2.44 / 75.2 | 2.45 / 74.5 |
-| bench/own_objects.rb | 0.00 / 17.5 | 0.00 / 17.5 | 2.21 / 72.4 | 2.22 / 72.6 |
-| Spinel benchmark/bm_threaded_render.rb | 0.33 / 449 | 0.33 / 522 | 3.10 / 1834 | 3.05 / 1608 |
+| Program | plain | `--instrument=access` | bridge | detector | all |
+|---------|-------|-----------------------|--------|----------|-----|
+| empty | 0.01 / 13.7 | 0.01 / 13.7 | 0.06 / 9.7 | 0.56 / 55.6 | 0.27 / 55.3 |
+| bench/check_then_act.rb | 0.00 / 14.9 | 0.00 / 14.8 | 0.07 / 16.0 | 0.71 / 61.8 | 0.58 / 62.3 |
+| bench/mutex_counter.rb | 0.08 / 18.9 | 0.05 / 18.9 | 0.09 / 19.2 | 0.54 / 75.0 | 0.57 / 75.4 |
+| bench/own_objects.rb | 0.03 / 17.3 | 0.01 / 17.5 | 0.15 / 18.7 | 0.39 / 72.5 | 0.48 / 73.1 |
+| Spinel benchmark/bm_threaded_render.rb | 0.65 / 567 | 0.70 / 549 | 0.82 / 517 | 1.63 / 1697 | 1.47 / 1762 |
 
-The instrumentation alone costs nothing measurable. The detector costs
-about 2 s of TSan start-up, then about 10x time and 4x memory. The
-shared bit does not change these numbers: the time is TSan's own.
+The instrumentation alone costs nothing measurable, the bridge little.
+The fixed cost of a run under TSan was about 2.2 s, nearly all of it TSan's
+sleep at exit (`atexit_sleep_ms`), which the bridge now turns off: a run
+starts and ends in about 0.3-0.5 s. After that, TSan costs about 2.5x time
+and 3x memory on the render benchmark. Under a policy (one worker) the
+bridge without TSan runs a schedule in tens of milliseconds, which is what
+`hunt --mode=fuzz` and the steering policies use.
 
 ## Build
 
@@ -149,6 +218,8 @@ make build          # clones the fork at SPINEL_COMMIT into ./spinel and builds 
 make test           # test/race/*.rb under the detector
 bin/spinel-race prog.rb -o prog      # build
 bin/spinel-race --run prog.rb args   # build and run
+bin/spinel-race --no-tsan prog.rb    # build without TSan (policies, the other engines)
+bin/spinel-race hunt prog.rb         # the command line (above)
 ```
 
 To use a Spinel you built: `make test SPINEL_DIR=/path/to/spinel`.

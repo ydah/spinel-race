@@ -3,15 +3,21 @@
 spinel-race checks a Spinel program for data races with ThreadSanitizer
 (TSan). R0 (docs/r0.md) chose TSan over an own detector.
 
+DESIGN.md (at the top) is the full design; this page is the short form.
+
 ## Pieces
 
 | Piece | Where | What |
 |-------|-------|------|
-| Event hooks (H1, H2) | Spinel `lib/sp_event.h`, built with `-DSP_EVENT_HOOKS` into `libspinel_rt_mt_ev.a` | thread create/switch/begin/end/join, Mutex, Queue, ConditionVariable, allocation |
-| Access hooks (H3, R1) | Spinel `--instrument=access`, `lib/sp_access.h` | `sp_acc_read` / `sp_acc_write` before instance variable accesses and before builtin calls on Arrays and Hashes (`BOPF_WRITES_RECV` tells a write) |
+| Event hooks (H1, H2) | Spinel `lib/sp_event.h`, built with `-DSP_EVENT_HOOKS` into `libspinel_rt_mt_ev.a` | thread create/switch/begin/end/join, Mutex, Queue, ConditionVariable, allocation, I/O, interrupts |
+| Access hooks (H3, R1) | Spinel `--instrument=access`, `lib/sp_access.h` | `sp_acc_read` / `sp_acc_write` before instance variable, global, class variable, captured local and attr accesses, and before builtin calls on Arrays (per element), Strings and Hashes (`BOPF_WRITES_RECV` tells a write) |
 | Scheduling policies (S1-S3) | Spinel `SPINEL_SCHED=NAME[:ARG]` | one worker, switch points, recorded choices, `replay:STRING` |
-| Bridge | `src/race.c` | defines the hooks and forwards them to TSan; prints the Ruby report; adds the `pct` policy |
-| Driver | `bin/spinel-race` | compiles with `--instrument=access`, links the bridge, the hooks runtime and TSan |
+| Observation core | `src/core/` | the hooks, one context per Ruby thread, sites, pending operations, allocation sites, reads-from coverage |
+| Engines | `src/engine/` | `tsan.c` (data races), `lockorder.c` (deadlocks), `atomicity.c`, `trace.c` (for `tools/predict`) |
+| Policies | `src/sched/` | replay v2, shrink, pct, pos, surw, rff, race, atom, deadlock, explore |
+| Reports | `src/report/` | one model; text, JSON Lines, fingerprints, suppressions |
+| Bridges | `build/race.o` (`src/race.c` + all, TSan), `build/sched.o` (`src/sched.c` + all but TSan) | |
+| Driver, command line | `bin/spinel-race`, `cli/spinel-race.rb` | build, hunt, replay, minimize, confirm, predict, explore, show, coverage, report |
 
 ## How the bridge maps Ruby to TSan
 
@@ -29,12 +35,13 @@ spinel-race checks a Spinel program for data races with ThreadSanitizer
 
 - Queue synchronization is per queue, not per element: a pop is ordered
   after every earlier push to that queue. A race through a Queue can be
-  missed; none is reported falsely.
-- Not instrumented: local variables captured by blocks, globals, class
-  variables, Struct members and `attr_accessor` methods. Races on those are
-  missed.
-- Array and Hash accesses are per object: two threads writing different
-  elements of one Array are reported.
+  missed; none is reported falsely. `SPINEL_RACE_QUEUE=element` orders a
+  pop after its own element's push, with a runtime that has the
+  queue-clear hook.
+- Not instrumented: Struct members, calls whose receiver is an expression,
+  stores inside an expression. Races on those are missed.
+- A Hash is one address: two threads writing different keys of one Hash
+  are reported. Array elements are per element.
 - `||=` and `&&=` count as a write only when the slot changed; a hoisted one
   in value position may miss its write.
 - Fibers inside one Ruby thread share its TSan identity (they never run in
