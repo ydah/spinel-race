@@ -35,7 +35,7 @@ runs:
   using: composite
   steps:
     - name: Restore the Spinel build
-      uses: actions/cache/restore@v4
+      uses: actions/cache/restore@v6
       with:
         path: ${{ github.action_path }}/spinel
         key: spinel-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles(format('{0}/SPINEL_COMMIT', github.action_path)) }}
