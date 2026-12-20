@@ -4,6 +4,9 @@
 #   bin/spinel-race prog.rb [-o OUT]       build OUT (default: prog)
 #   bin/spinel-race --run prog.rb [ARGS]   build into a temporary dir and run
 #   bin/spinel-race --no-tsan ...          the same with build/sched.o, without TSan
+#   bin/spinel-race COMMAND ...            hunt, replay, minimize, confirm, report,
+#                                          predict, explore, show, coverage, build, run:
+#                                          build/spinel-race (cli/spinel-race.rb)
 #
 # The program is compiled with --instrument=access and linked with the
 # event-hooks runtime, build/race.o and the ThreadSanitizer runtime
@@ -14,6 +17,11 @@ set -eu
 here=$(cd "$(dirname "$0")/.." && pwd)
 SPINEL_DIR=${SPINEL_DIR:-$here/spinel}
 CC=${CC:-clang}
+case ${1:-} in
+  build|run|hunt|replay|minimize|confirm|report|predict|explore|show|coverage)
+    [ -x "$here/build/spinel-race" ] || { echo "spinel-race: build/spinel-race is missing; run make build" >&2; exit 2; }
+    SPINEL_RACE_HOME=$here SPINEL_DIR=$SPINEL_DIR exec "$here/build/spinel-race" "$@" ;;
+esac
 run=0 out= bridge=race tsan=-fsanitize=thread
 if [ "${1:-}" = --no-tsan ]; then bridge=sched tsan=; shift; fi
 if [ "${1:-}" = --run ]; then run=1; shift; fi

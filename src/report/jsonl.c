@@ -33,6 +33,7 @@ static void str(buf *b, const char *s) {
     char e[8];
     unsigned char c = (unsigned char)*s;
     if (c == '"' || c == '\\') { e[0] = '\\'; e[1] = (char)c; put(b, e, 2); }
+    else if (c == '\n' && s[1] == ' ') { put(b, " ", 1); while (s[1] == ' ') s++; }   /* a hint's line break */
     else if (c == '\n') puts_(b, "\\n");
     else if (c < 0x20) { snprintf(e, sizeof e, "\\u%04x", c); puts_(b, e); }
     else put(b, (const char *)&c, 1);

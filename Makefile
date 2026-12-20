@@ -18,7 +18,7 @@ SPINEL_ABS = $(abspath $(SPINEL_DIR))
 
 .PHONY: build test check-hooks spinel upgrade_spinel check-spinel-master clean
 
-build: check-hooks build/race.o build/sched.o
+build: check-hooks build/race.o build/sched.o build/predict build/spinel-race
 	$(MAKE) -C $(SPINEL_DIR) event-hooks-archive
 
 # The bridge (DESIGN.md §4.3): race.o has the TSan engine, sched.o not.
@@ -37,6 +37,15 @@ build/race.o: $(RACE_OBJ)
 
 build/sched.o: $(SCHED_OBJ)
 	ld -r -o $@ $(SCHED_OBJ)
+
+build/predict: tools/predict/predict.c
+	@mkdir -p build
+	$(CC) -O2 -Wall -o $@ tools/predict/predict.c
+
+# The command line is Ruby, compiled by the Spinel it drives.
+build/spinel-race: cli/spinel-race.rb $(SPINEL_DIR)/spinel
+	@mkdir -p build
+	$(SPINEL_DIR)/spinel cli/spinel-race.rb -o $@
 
 $(SPINEL_DIR)/spinel:
 	test -d $(SPINEL_DIR) || git clone $(SPINEL_REPO) $(SPINEL_DIR)
@@ -60,6 +69,7 @@ check-hooks: $(SPINEL_DIR)/spinel
 test: build
 	SPINEL_DIR=$(SPINEL_ABS) sh tools/race_test.sh
 	SPINEL_DIR=$(SPINEL_ABS) sh tools/replay_test.sh
+	SPINEL_DIR=$(SPINEL_ABS) sh tools/cli_test.sh
 
 upgrade_spinel:
 	git -C $(SPINEL_DIR) fetch --quiet $(SPINEL_REPO) $(SPINEL_BRANCH)
@@ -78,4 +88,4 @@ check-spinel-master:
 	$(MAKE) SPINEL_DIR=build/spinel-master test
 
 clean:
-	rm -rf build/race.o build/sched.o build/obj
+	rm -rf build/race.o build/sched.o build/obj build/predict build/spinel-race
