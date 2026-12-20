@@ -164,7 +164,7 @@ void sr_report_fini(void) {
   for (int i = 0; i < SR_REP_NKINDS; i++) { total += shown[i]; dup += dups[i]; }
   if (!total && !suppressed) return;
   fprintf(stderr, "spinel-race summary: %d report%s", total, total == 1 ? "" : "s");
-  static const char *const words[] = { "data race", "potential deadlock", "atomicity violation",
+  static const char *const words[] = { "data race", "deadlock", "atomicity violation",
                                        "predicted race" };
   const char *sep = " (";
   for (int i = 0; i < SR_REP_NKINDS; i++) {

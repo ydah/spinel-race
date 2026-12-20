@@ -1,0 +1,4 @@
+exit 0
+reads split_sync.rb:11
+then writes back split_sync.rb:12
+while another thread writes split_sync.rb:12

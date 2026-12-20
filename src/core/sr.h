@@ -194,6 +194,7 @@ int sr_alloc_site_of(const void *addr, const char **thread);
 /* ---- schedules (sched/) ---- */
 extern int sr_sched_watch;    /* a policy wants every access (sr_sched_on_access) */
 void sr_sched_on_access(sr_ctx *c, const void *addr, int site, int write);
+void sr_sched_on_mutex(sr_ctx *c, const void *m, int lock);
 extern int sr_cov_on;         /* SPINEL_RACE_COVERAGE: reads-from pairs (core/coverage.c) */
 void sr_cov_access(sr_ctx *c, const void *addr, int site, int write);
 int sr_cov_last_write(const void *addr, int *site, uint32_t *tid);

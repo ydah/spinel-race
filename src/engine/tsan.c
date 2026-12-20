@@ -130,11 +130,16 @@ static void tsan_fini(void) {
    the platform's default: on Linux either one also hides the program's own
    accesses (an interceptor's ignore begun on one fiber ends on another).
    The runtime's libc accesses that TSan sees there are left out by the
-   report callback. The exit status is __tsan_on_finalize's. The environment's
+   report callback. TSan sleeps a second at exit (atexit_sleep_ms) for the
+   threads still running to race with the exit; Spinel has stopped them by
+   then, as CRuby does, and the sleep was most of the fixed cost of a run
+   (2.2 s of an empty program's 2.3 s on macOS arm64). The exit status is
+   __tsan_on_finalize's. The environment's
    TSAN_OPTIONS still overrides these. Not weak: the Linux runtime's own
    default is weak, and of two weak definitions the linker may keep that one. */
 SR_API const char *__tsan_default_options(void) {
-  return "abort_on_error=0:history_size=4:report_mutex_bugs=0:handle_segv=0:handle_sigbus=0:die_after_fork=0:report_signal_unsafe=0";
+  return "abort_on_error=0:history_size=4:report_mutex_bugs=0:handle_segv=0:handle_sigbus=0:die_after_fork=0:report_signal_unsafe=0:"
+         "atexit_sleep_ms=0";
 }
 /* Races TSan sees inside the runtime (through its libc interceptors on
    Linux: memcpy in a fiber switch, TLS set-up) are not the program's. A

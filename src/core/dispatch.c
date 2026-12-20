@@ -159,9 +159,11 @@ SR_API void sp_hook_mutex_lock(void *m) {
   sr_acquire(c, m, SR_SYNC_MUTEX);
   if (c->nheld < SR_NHELD) { c->held[c->nheld] = m; c->held_site[c->nheld] = sync_site_of(c); }
   c->nheld++;
+  sr_sched_on_mutex(c, m, 1);
 }
 SR_API void sp_hook_mutex_unlock(void *m) {
   sr_ctx *c = sr_cur();
+  sr_sched_on_mutex(c, m, 0);
   sr_release(c, m, SR_SYNC_MUTEX);
   int top = c->nheld < SR_NHELD ? c->nheld : SR_NHELD;
   for (int i = top - 1; i >= 0; i--) {

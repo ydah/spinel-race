@@ -156,6 +156,9 @@ __attribute__((constructor)) static void sr_sched_register(void) {
     return;
   }
 }
+void sr_sched_on_mutex(sr_ctx *c, const void *m, int lock) {
+  if (active && active->on_mutex) active->on_mutex(c, m, lock);
+}
 void sr_sched_on_access(sr_ctx *c, const void *addr, int site, int write) {
   if (active && active->on_access) active->on_access(c, addr, site, write);
 }

@@ -7,6 +7,7 @@ typedef struct sr_policy {
   sp_sched_policy policy;
   void (*on_access)(sr_ctx *c, const void *addr, int site, int write);   /* after each access, or NULL */
   void (*fini)(void);
+  void (*on_mutex)(sr_ctx *c, const void *m, int lock);   /* after a lock, before an unlock, or NULL */
 } sr_policy;
 
 int sr_digit(char c);

@@ -6,13 +6,15 @@
    A thread that holds a Mutex taken at some Ai, for a step of the cycle no
    other thread has, stops at its next switch point. When every step has
    its thread, they all go on, each to its Bi: if the cycle is real they
-   wait for each other there. The deadlock is confirmed when, at the end of
-   the run, each of them still holds the Mutex of its step. */
+   wait for each other there. The deadlock is confirmed when a thread of
+   the cycle lets go of its first Mutex having taken no other since they
+   went on: the end of the run (the runtime's "deadlock detected", then
+   the threads killed) unwinds it. */
 #include "sched.h"
 
 #define SR_DL_MAX 4
 static struct { char a[256], b[256]; sr_ctx *t; const void *lock; int site_b; } step[SR_DL_MAX];
-static int nstep, released;
+static int nstep, released, progressed, realized;
 static uint64_t rng = 0x2545F4914F6CDD1DULL;
 
 static void dl_init(const char *arg) {
@@ -76,13 +78,15 @@ static int dl_choose_threads(int n, int kind, const void *const *ids, int nids) 
   return k;
 }
 
-static int holds(const sr_ctx *c, const void *m) {
-  for (int i = 0; i < c->nheld && i < SR_NHELD; i++) if (c->held[i] == m) return 1;
-  return 0;
+static void dl_mutex(sr_ctx *c, const void *m, int lock) {
+  if (!released || realized || progressed) return;
+  for (int k = 0; k < nstep; k++) {
+    if (step[k].t != c) continue;
+    if (lock && m != step[k].lock) progressed = 1;
+    else if (!lock && m == step[k].lock) realized = 1;
+  }
 }
 static void dl_fini(void) {
-  int realized = released;
-  for (int k = 0; k < nstep && realized; k++) if (!step[k].t || !holds(step[k].t, step[k].lock)) realized = 0;
   if (!realized) {
     fprintf(stderr, "spinel-race summary: deadlock %s the cycle did not close in this run\n",
             released ? "steered, but" : "not steered:");
@@ -107,4 +111,4 @@ static void dl_fini(void) {
            "        order everywhere";
   sr_report_emit(&r);
 }
-const sr_policy sr_p_deadlock = { { "deadlock", dl_init, dl_choose, dl_choose_threads }, NULL, dl_fini };
+const sr_policy sr_p_deadlock = { { "deadlock", dl_init, dl_choose, dl_choose_threads }, NULL, dl_fini, dl_mutex };
