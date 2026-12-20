@@ -1,0 +1,141 @@
+# Variants of bench/problems: NAME [THREADS=K] [WORK=W]. WORK adds reads of a
+# shared table before the bug (switch points that dilute it), THREADS more threads.
+# A problem with no line here runs once as written.
+array_unique
+array_unique THREADS=3
+array_unique WORK=8
+array_unique THREADS=4 WORK=32
+bounded_queue
+bounded_queue THREADS=3
+bounded_queue WORK=8
+bounded_queue THREADS=4 WORK=32
+captured_local
+captured_local THREADS=3
+captured_local WORK=8
+captured_local THREADS=4 WORK=32
+class_var_counter
+class_var_counter THREADS=3
+class_var_counter WORK=8
+class_var_counter THREADS=4 WORK=32
+cv_if
+cv_if THREADS=3
+cv_if WORK=8
+cv_if THREADS=4 WORK=32
+cv_while_ok
+cv_while_ok THREADS=4 WORK=8
+gated_ok
+gated_ok WORK=8
+global_counter
+global_counter THREADS=3
+global_counter WORK=8
+global_counter THREADS=4 WORK=32
+hash_memo
+hash_memo THREADS=3
+hash_memo WORK=8
+hash_memo THREADS=4 WORK=32
+id_generator
+id_generator THREADS=3
+id_generator WORK=8
+id_generator THREADS=4 WORK=32
+ivar_counter
+ivar_counter THREADS=3
+ivar_counter WORK=8
+ivar_counter THREADS=4 WORK=32
+join_ok
+join_ok THREADS=4 WORK=8
+join_under_lock
+join_under_lock WORK=8
+join_under_lock WORK=32
+lazy_init
+lazy_init THREADS=3
+lazy_init WORK=8
+lazy_init THREADS=4 WORK=32
+lazy_init_global
+lazy_init_global THREADS=3
+lazy_init_global WORK=8
+lazy_init_global THREADS=4 WORK=32
+lock_order
+lock_order WORK=8
+lock_order WORK=32
+lock_order_ok
+lock_order_ok THREADS=4 WORK=8
+lost_wakeup
+lost_wakeup WORK=8
+lost_wakeup WORK=32
+mutex_ok
+mutex_ok THREADS=4 WORK=8
+no_join
+no_join WORK=8
+no_join WORK=32
+overdraft
+overdraft THREADS=3
+overdraft WORK=8
+overdraft THREADS=4 WORK=32
+philosophers
+philosophers THREADS=3
+philosophers WORK=8
+philosophers THREADS=4 WORK=32
+pipe_ok
+pipe_ok WORK=8
+publish_flag
+publish_flag THREADS=3
+publish_flag WORK=8
+publish_flag THREADS=4 WORK=32
+queue_ok
+queue_ok THREADS=4 WORK=8
+read_only_ok
+read_only_ok THREADS=4 WORK=8
+reorder
+reorder THREADS=3
+reorder WORK=8
+reorder THREADS=4 WORK=32
+sized_queue_ok
+sized_queue_ok THREADS=4 WORK=8
+split_check_act
+split_check_act THREADS=3
+split_check_act WORK=8
+split_check_act THREADS=4 WORK=32
+split_sync
+split_sync THREADS=3
+split_sync WORK=8
+split_sync THREADS=4 WORK=32
+stack_pop
+stack_pop THREADS=3
+stack_pop WORK=8
+stack_pop THREADS=4 WORK=32
+state_start
+state_start THREADS=3
+state_start WORK=8
+state_start THREADS=4 WORK=32
+string_once
+string_once THREADS=3
+string_once WORK=8
+string_once THREADS=4 WORK=32
+struct_member
+struct_member THREADS=3
+struct_member WORK=8
+struct_member THREADS=4 WORK=32
+thread_local_ok
+thread_local_ok THREADS=4 WORK=8
+ticket_oversell
+ticket_oversell THREADS=3
+ticket_oversell WORK=8
+ticket_oversell THREADS=4 WORK=32
+transfer_total
+transfer_total THREADS=3
+transfer_total WORK=8
+transfer_total THREADS=4 WORK=32
+twostage
+twostage THREADS=3
+twostage WORK=8
+twostage THREADS=4 WORK=32
+use_before_init
+use_before_init THREADS=3
+use_before_init WORK=8
+use_before_init THREADS=4 WORK=32
+value_ok
+value_ok THREADS=4 WORK=8
+wrong_lock
+wrong_lock THREADS=3
+wrong_lock WORK=8
+wrong_lock THREADS=4 WORK=32

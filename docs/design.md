@@ -38,8 +38,9 @@ DESIGN.md (at the top) is the full design; this page is the short form.
   missed; none is reported falsely. `SPINEL_RACE_QUEUE=element` orders a
   pop after its own element's push, with a runtime that has the
   queue-clear hook.
-- Not instrumented: Struct members, calls whose receiver is an expression,
-  stores inside an expression. Races on those are missed.
+- Not instrumented: calls whose receiver is an expression (an instance
+  variable as a receiver too), String predicates such as `empty?`, stores
+  inside an expression. Races on those are missed (docs/defaults.md).
 - A Hash is one address: two threads writing different keys of one Hash
   are reported. Array elements are per element.
 - `||=` and `&&=` count as a write only when the slot changed; a hoisted one

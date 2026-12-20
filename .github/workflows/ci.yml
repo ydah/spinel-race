@@ -105,3 +105,33 @@ jobs:
         run: make build CC=clang
       - name: Run
         run: sh tools/false_positives.sh
+
+  # The benchmark and the mutation score, every night (ROADMAP.md P2.1,
+  # P2.2): the tables go to the run's summary, the JSON lines to an artifact.
+  bench:
+    if: github.event.schedule == '0 4 * * *' || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    timeout-minutes: 300
+    steps:
+      - uses: actions/checkout@v4
+      - name: Allow TSan's memory layout
+        run: sudo sysctl vm.mmap_rnd_bits=28
+      - name: Restore the Spinel build
+        uses: actions/cache/restore@v4
+        with:
+          path: spinel
+          key: spinel-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('SPINEL_COMMIT') }}
+      - name: Build
+        run: make build CC=clang
+      - name: Benchmark
+        run: |
+          sh tools/bench.sh -n 50 -o bench/results/nightly.jsonl >bench.log 2>&1
+          sh tools/bench_table.sh bench/results/nightly.jsonl >>"$GITHUB_STEP_SUMMARY"
+      - name: Mutation
+        run: sh tools/mutate.sh | tail -1 >>"$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: bench
+          path: |
+            bench/results/nightly.jsonl
+            bench.log
