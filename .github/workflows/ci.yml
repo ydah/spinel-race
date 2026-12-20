@@ -5,30 +5,74 @@ on:
   pull_request:
   schedule:
     - cron: "0 3 * * 1"
+    - cron: "0 4 * * *"   # upstream-drift only
   workflow_dispatch:
 
 jobs:
   pinned:
-    runs-on: ubuntu-latest
+    if: github.event.schedule != '0 4 * * *'
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, ubuntu-24.04-arm, macos-latest]
+    runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
       - name: Allow TSan's memory layout
+        if: runner.os == 'Linux'
         run: sudo sysctl vm.mmap_rnd_bits=28
       - name: Restore the Spinel build
         uses: actions/cache/restore@v4
         with:
           path: spinel
-          key: spinel-${{ runner.os }}-${{ hashFiles('SPINEL_COMMIT') }}
+          key: spinel-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('SPINEL_COMMIT') }}
       - name: Build Spinel at SPINEL_COMMIT
         run: make build CC=clang
       - name: Save the Spinel build
         uses: actions/cache/save@v4
         with:
           path: spinel
-          key: spinel-${{ runner.os }}-${{ hashFiles('SPINEL_COMMIT') }}
+          key: spinel-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('SPINEL_COMMIT') }}
         continue-on-error: true
       - name: Test
         run: make test CC=clang
+
+  # Newer TSan runtimes re-exec themselves without ASLR when the layout
+  # does not fit (LLVM, January 2024): this job tells whether the sysctl
+  # is still needed.
+  no-sysctl:
+    if: github.event.schedule != '0 4 * * *'
+    runs-on: ubuntu-latest
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@v4
+      - name: Restore the Spinel build
+        uses: actions/cache/restore@v4
+        with:
+          path: spinel
+          key: spinel-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('SPINEL_COMMIT') }}
+      - name: Build
+        run: make build CC=clang
+      - name: Test
+        run: make test CC=clang
+
+  # How far the fork's branch is from matz/spinel master: the files a merge
+  # would conflict in, counted every day (ROADMAP.md P0.11).
+  upstream-drift:
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Count the conflicting files
+        run: |
+          git clone --quiet --filter=blob:none https://github.com/matz/spinel spinel-upstream
+          cd spinel-upstream
+          git fetch --quiet --filter=blob:none https://github.com/ydah/spinel.git sync-hooks:fork
+          base=$(git merge-base fork origin/master)
+          behind=$(git rev-list --count --first-parent "$base..origin/master")
+          ahead=$(git rev-list --count "$base..fork")
+          conflicts=$(git merge-tree --write-tree --name-only --no-messages origin/master fork | tail -n +2 | grep -c . || true)
+          echo "upstream commits since the fork's base: $behind; fork commits: $ahead; conflicting files: $conflicts"
+          { echo "| behind | ahead | conflicting files |"; echo "|---|---|---|"; echo "| $behind | $ahead | $conflicts |"; } >>"$GITHUB_STEP_SUMMARY"
 
   spinel-master:
     # The hooks are not upstream yet, so this fails at check-hooks until

@@ -1,0 +1,79 @@
+# Hunts data races, deadlocks and atomicity violations in Ruby programs
+# compiled by Spinel, and uploads them to code scanning as SARIF: they show
+# as warnings on the pull request's lines (ROADMAP.md P1.6).
+#
+#   - uses: ydah/spinel-race@master
+#     with:
+#       programs: test/threads/*.rb
+#       schedules: 20
+#
+# The job needs `permissions: security-events: write`; on Linux the runner
+# needs `sudo sysctl vm.mmap_rnd_bits=28` for TSan.
+name: spinel-race
+description: Find races between Ruby threads under Spinel, as code scanning alerts
+inputs:
+  programs:
+    description: The Ruby programs to check (a shell glob)
+    required: true
+  schedules:
+    description: Schedules to try per program
+    default: "20"
+  policy:
+    description: The schedule policy (random, pct, pos, surw, rff)
+    default: random
+  fail:
+    description: Fail the step when a race is found
+    default: "true"
+  upload:
+    description: Upload the SARIF to code scanning
+    default: "true"
+outputs:
+  sarif:
+    description: The SARIF file
+    value: ${{ steps.report.outputs.sarif }}
+runs:
+  using: composite
+  steps:
+    - name: Restore the Spinel build
+      uses: actions/cache/restore@v4
+      with:
+        path: ${{ github.action_path }}/spinel
+        key: spinel-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles(format('{0}/SPINEL_COMMIT', github.action_path)) }}
+    - name: Build spinel-race
+      shell: sh
+      run: make -C "$GITHUB_ACTION_PATH" build CC=clang
+    - name: Hunt
+      id: hunt
+      shell: sh
+      env:
+        PROGRAMS: ${{ inputs.programs }}
+        SCHEDULES: ${{ inputs.schedules }}
+        POLICY: ${{ inputs.policy }}
+      run: |
+        status=0
+        for rb in $PROGRAMS; do
+          "$GITHUB_ACTION_PATH/bin/spinel-race" hunt "$rb" --schedules="$SCHEDULES" --policy="$POLICY" || status=$?
+        done
+        echo "status=$status" >>"$GITHUB_OUTPUT"
+    - name: Report
+      id: report
+      shell: sh
+      run: |
+        mkdir -p .spinel-race/reports
+        set -- .spinel-race/reports/*.jsonl
+        [ -e "$1" ] || : >.spinel-race/reports/none.jsonl
+        "$GITHUB_ACTION_PATH/bin/spinel-race" report --format=sarif .spinel-race/reports/*.jsonl -o spinel-race.sarif
+        "$GITHUB_ACTION_PATH/bin/spinel-race" report .spinel-race/reports/*.jsonl >>"$GITHUB_STEP_SUMMARY"
+        echo "sarif=spinel-race.sarif" >>"$GITHUB_OUTPUT"
+    - name: Upload to code scanning
+      if: inputs.upload == 'true'
+      uses: github/codeql-action/upload-sarif@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
+      with:
+        sarif_file: spinel-race.sarif
+        category: spinel-race
+    - name: Fail on a race
+      if: inputs.fail == 'true' && steps.hunt.outputs.status == '66'
+      shell: sh
+      run: |
+        echo "spinel-race found races; see the code scanning alerts" >&2
+        exit 1
