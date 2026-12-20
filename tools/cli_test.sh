@@ -22,7 +22,7 @@ check hunt 1 'overdrawn' "$R" hunt account.rb --mode=fuzz --schedules=40 --jobs=
 sched=$(ls .spinel-race/schedules/account-*.sched | head -1)
 check minimize 0 'switches -> ' "$R" minimize account.rb "$sched"
 check replay 1 'overdrawn' "$R" replay account.rb "${sched%.sched}.min.sched" --no-tsan
-check hunt-race 66 'data race' "$R" hunt counter.rb --schedules=4 --jobs=4
+check hunt-race 66 'reports: 1 unique' "$R" hunt counter.rb --schedules=4 --jobs=4
 check sarif 0 '1 report in' "$R" report --format=sarif .spinel-race/reports/counter.jsonl -o counter.sarif
 check sarif-rule 0 'spinel-race/data-race' cat counter.sarif
 check confirm-pair 66 'end differently' "$R" confirm account.rb --pair=account.rb:9,account.rb:10

@@ -72,13 +72,20 @@ static void at_access(sr_ctx *c, const void *addr, int site, int write) {
   int known = 0;
   for (int k = 0; k < wtab[i].n; k++) if (wtab[i].tid[k] == c->id) known = 1;
   if (!known && wtab[i].n < 4) { wtab[i].tid[wtab[i].n] = c->id; wtab[i].site[wtab[i].n] = site; wtab[i].n++; }
-  for (int k = 0; k < SR_RING; k++) {
-    readrec *r = &s->ring[k];
-    if (r->addr != addr || r->m != m || r->cs == cs || r->depth != depth || r->serial != serial) continue;
-    int dup = 0;
-    for (int j = 0; j < ncand && !dup; j++) dup = cand[j].r == r->site && cand[j].w == site;
-    if (!dup && ncand < SR_NCAND) cand[ncand++] = (__typeof__(cand[0])){ r->site, site, addr, c->id };
+  /* the thread's last read of x decides: read again in this critical
+     section (a wait loop's check after the wake-up), the write is
+     based on what it holds now. A read at the write's own site is the
+     write's statement reading x (`@x = ...` checks it first). */
+  for (int k = 1; k <= SR_RING; k++) {
+    readrec *r = &s->ring[(s->at - k + SR_RING) % SR_RING];
+    if (r->addr != addr || (r->site == site && r->cs == cs)) continue;
+    if (r->m == m && r->cs != cs && r->depth == depth && r->serial == serial) {
+      int dup = 0;
+      for (int j = 0; j < ncand && !dup; j++) dup = cand[j].r == r->site && cand[j].w == site;
+      if (!dup && ncand < SR_NCAND) cand[ncand++] = (__typeof__(cand[0])){ r->site, site, addr, c->id };
+    }
     r->addr = NULL;
+    break;
   }
   sr_spin_unlock(&lock);
 }
