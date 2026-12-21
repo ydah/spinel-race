@@ -158,9 +158,10 @@ def run_bin(bin, args, env, timeout, dir, stem)
   cmd = env.map { |e| q(e) }.join(" ")
   cmd = "env #{cmd} perl -e 'alarm shift; exec @ARGV' #{timeout} #{q(bin)}"
   args.each { |a| cmd += " " + q(a) }
-  system("#{cmd} >#{q(outf)} 2>#{q(errf)} </dev/null")
+  # $? is one for the whole process in Spinel: hunt and minimize run this
+  # from several threads, so the status is the one wait2 reaped
+  _, st = Process.wait2(Process.spawn("#{cmd} >#{q(outf)} 2>#{q(errf)} </dev/null"))
   r = Result.new
-  st = $?
   if st.exitstatus
     r.status = st.exitstatus
   else
