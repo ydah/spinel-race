@@ -22,14 +22,14 @@ jobs:
         if: runner.os == 'Linux'
         run: sudo sysctl vm.mmap_rnd_bits=28
       - name: Restore the Spinel build
-        uses: actions/cache/restore@v4
+        uses: actions/cache/restore@v6
         with:
           path: spinel
           key: spinel-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('SPINEL_COMMIT') }}
       - name: Build Spinel at SPINEL_COMMIT
         run: make build CC=clang
       - name: Save the Spinel build
-        uses: actions/cache/save@v4
+        uses: actions/cache/save@v6
         with:
           path: spinel
           key: spinel-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('SPINEL_COMMIT') }}
@@ -47,7 +47,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: Restore the Spinel build
-        uses: actions/cache/restore@v4
+        uses: actions/cache/restore@v6
         with:
           path: spinel
           key: spinel-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('SPINEL_COMMIT') }}
@@ -97,7 +97,7 @@ jobs:
       - name: Allow TSan's memory layout
         run: sudo sysctl vm.mmap_rnd_bits=28
       - name: Restore the Spinel build
-        uses: actions/cache/restore@v4
+        uses: actions/cache/restore@v6
         with:
           path: spinel
           key: spinel-${{ runner.os }}-${{ hashFiles('SPINEL_COMMIT') }}
@@ -117,7 +117,7 @@ jobs:
       - name: Allow TSan's memory layout
         run: sudo sysctl vm.mmap_rnd_bits=28
       - name: Restore the Spinel build
-        uses: actions/cache/restore@v4
+        uses: actions/cache/restore@v6
         with:
           path: spinel
           key: spinel-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('SPINEL_COMMIT') }}
